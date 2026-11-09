@@ -23,6 +23,8 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
+from . import store
+
 
 @dataclass
 class Lease:
@@ -215,15 +217,20 @@ CONFIG_FILES = ("~/.config/nixsci/providers.json", "/etc/nixsci/providers.json")
 
 
 def get(name: str, config_path: str | Path | None = None) -> tuple[Provider, dict[str, Any]]:
-    """Resolve a logical provider name on this machine -> (provider, its default options)."""
+    """Resolve a logical provider name on this machine -> (provider, its default options).
+
+    An entry that is in the store but expired raises `store.Expired`; it does not fall
+    through to the machine-wide file, which would hand out a different machine."""
     options: dict[str, Any] = {}
     for candidate in [config_path] if config_path else CONFIG_FILES:
         path = Path(candidate).expanduser()
-        if path.exists():
-            entry = load_json(path).get("providers", {}).get(name)
-            if entry is not None:
-                options = dict(entry)
-                break
+        if not path.exists():
+            continue
+        try:
+            options = dict(store.get(name, path=path))
+            break
+        except store.Missing:
+            continue
     use = options.pop("use", name)
     if use in _BUILTIN:
         return _BUILTIN[use](), options
@@ -242,7 +249,12 @@ def acquire(
 ) -> Lease:
     """`resources` is generic; `opts` is for the provider alone (machine defaults fill gaps)."""
     provider, defaults = get(name, **kw)
-    return provider.acquire(Resources.of(resources or {}), {**defaults, **(opts or {})})
+    # `expires` is the store's, not the provider's: it caps the lease, it is not an option.
+    store_expires = defaults.pop("expires", None)
+    lease = provider.acquire(Resources.of(resources or {}), {**defaults, **(opts or {})})
+    if store_expires is not None:
+        lease.expires = store_expires if lease.expires is None else min(lease.expires, float(store_expires))
+    return lease
 
 
 __all__ = ["Lease", "Provider", "Resources", "acquire", "get", "Local", "Static"]

@@ -171,6 +171,23 @@ with a shared-credential broker, the same name can instead say
 A machine-wide file, `/etc/nixsci/providers.json`, has the same format and
 fills in names the user's own file does not set; the user's file wins.
 
+**Leased providers go through the store.** A reservation you make yourself is an entry with an
+absolute expiry, written by `nixsci deploy providers`, never by hand:
+
+```sh
+nixsci deploy providers add cluster --use static --hosts a,b --user me --jump me@gateway --minutes 240
+nixsci deploy providers list          # live names only; an expired one is not listed
+nixsci deploy providers get cluster   # raises if expired
+nixsci deploy providers del cluster   # release the entry
+nixsci deploy providers prune         # drop every expired entry
+```
+
+`list` and `get` never return an entry whose `expires` is within 60 s; `acquire` refuses it, and a lease
+takes the earlier of its walltime and the entry's expiry. The store is `deploy/store.py`, the only code that
+writes the file. Writes hold `providers.lock` (next to `providers.json`), which exists only while a write is
+running and is broken if its pid is gone. Boundary: the store sees only writers on this machine. An entry
+with no `expires` never expires, which is what a Nix-built file gives you.
+
 **The shipped Nix belongs to nixsci.** Hosts that have no Nix get the static Nix 2.34.8
 binary embedded in the Nix-built `nixsci` package. It is the Nix project's own static build (the `nix` input,
 fixed by `flake.lock`, independent of your nixpkgs), plus the namespace-root patch in

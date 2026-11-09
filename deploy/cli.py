@@ -44,6 +44,46 @@ def _lease_command(args) -> int:
     return 0
 
 
+def _providers_command(args) -> int:
+    from . import store
+
+    try:
+        if args.action == "add":
+            if not args.name:
+                raise ValueError("providers add needs a NAME")
+            if args.expires is not None:
+                expires = args.expires
+            elif args.minutes is not None:
+                expires = time.time() + args.minutes * 60
+            else:
+                raise ValueError("providers add needs --expires or --minutes")
+            entry = {"use": args.use, "hosts": args.hosts}
+            if args.user:
+                entry["user"] = args.user
+            if args.jump:
+                entry["jump"] = args.jump
+            entry.update(item.split("=", 1) for item in args.opt)
+            record = store.add(args.name, entry, expires=expires)
+            print(json.dumps({"name": args.name, "expires": record["expires"]}))
+        elif args.action == "list":
+            print("\n".join(store.names()))
+        elif args.action == "get":
+            if not args.name:
+                raise ValueError("providers get needs a NAME")
+            print(json.dumps(store.get(args.name), indent=1))
+        elif args.action == "del":
+            if not args.name:
+                raise ValueError("providers del needs a NAME")
+            store.delete(args.name)
+        else:
+            for name in store.prune():
+                print(f"removed expired provider {name!r}")
+    except (store.StoreError, KeyError, ValueError) as e:
+        print(f"nixsci providers: {e.args[0] if isinstance(e, KeyError) else e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="nixsci deploy")
     parser.add_argument("--config")
@@ -57,6 +97,17 @@ def main(argv=None):
     lease.add_argument("--hosts", type=int, default=1)
     lease.add_argument("--walltime", type=int, default=None, help="minutes the hosts are ours")
     lease.add_argument("--opt", action="append", default=[], help="provider option KEY=VALUE")
+    providers_cmd = commands.add_parser("providers", help="the provider store, ~/.config/nixsci/providers.json")
+    providers_cmd.add_argument("action", choices=["add", "list", "get", "del", "prune"])
+    providers_cmd.add_argument("name", nargs="?")
+    providers_cmd.add_argument("--use", default="static", help="static, local, or an installed provider")
+    providers_cmd.add_argument("--hosts", default="", help="comma-separated hosts (static)")
+    providers_cmd.add_argument("--user", default="")
+    providers_cmd.add_argument("--jump", default="")
+    providers_cmd.add_argument("--opt", action="append", default=[], help="provider option KEY=VALUE")
+    when = providers_cmd.add_mutually_exclusive_group()
+    when.add_argument("--expires", type=float, default=None, help="absolute expiry, epoch seconds")
+    when.add_argument("--minutes", type=float, default=None, help="expiry this many minutes from now")
     run = commands.add_parser("run")
     run.add_argument("flake")
     run.add_argument("deployment")
@@ -100,6 +151,9 @@ def main(argv=None):
         if args.action in ("show", "release"):
             args.name = args.name or args.provider
         return _lease_command(args)
+
+    if args.command == "providers":
+        return _providers_command(args)
 
     if args.lease:
         held = leases.load(args.lease)
