@@ -232,6 +232,8 @@ A lease outlives the process that acquired it (state is under
 later commands. `--config FILE --target NAME` addresses one static target from
 a JSON file instead of a lease.
 
+If a lease's provider is unknown to the store or has expired: `lease release` drops the record and writes one line to stderr, exit 0, since nothing is released on a host; `lease show` prints the hosts and writes one line to stderr, exit 0, and keeps the record; `run`, `status`, `stop`, `fetch` and `shell` write one line to stderr, exit 1, and keep the record. A missing or invalid lease name (empty, or not starting with a letter or digit, or with characters other than letters, digits, `_`, `.` and `-`), a lease with no record, a corrupt record, or a store that cannot be read gives one line on stderr and exit 1 in every lease command, and nothing is changed.
+
 The file is `builtins.toJSON` of a value like this one:
 
 ```nix

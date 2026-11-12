@@ -72,6 +72,10 @@ def check_opts(
     return dict(opts)
 
 
+class Unknown(KeyError):
+    """A providers file was read, and none of them, nor a built-in or installed provider, has this name."""
+
+
 class Provider(Protocol):
     def acquire(self, resources: Resources, opts: Mapping[str, Any]) -> Lease: ...
     def release(self, state: Mapping[str, Any]) -> None: ...
@@ -212,24 +216,34 @@ def load_json(path: Path) -> dict[str, Any]:
 _BUILTIN: dict[str, Callable[[], Provider]] = {"local": Local, "static": Static}
 
 
-#: Per-user settings win; machine-wide ones (/etc) fill in for names the user does not set.
-CONFIG_FILES = ("~/.config/nixsci/providers.json", "/etc/nixsci/providers.json")
+#: The machine-wide files, read after the per-user one (`store.default_path()`, which
+#: NIXSCI_PROVIDERS replaces). Per-user settings win; machine-wide ones fill in the rest.
+CONFIG_FILES = ("/etc/nixsci/providers.json",)
 
 
 def get(name: str, config_path: str | Path | None = None) -> tuple[Provider, dict[str, Any]]:
     """Resolve a logical provider name on this machine -> (provider, its default options).
 
     An entry that is in the store but expired raises `store.Expired`; it does not fall
-    through to the machine-wide file, which would hand out a different machine."""
+    through to the machine-wide file, which would hand out a different machine.
+
+    Errors, for a name that is not a built-in or installed provider:
+    - an entry names it, and that entry's `use` is not a provider: KeyError;
+    - some providers file was read, and none has the name: `Unknown`;
+    - no providers file was read at all: `store.StoreError`, so nothing reads as gone."""
     options: dict[str, Any] = {}
-    for candidate in [config_path] if config_path else CONFIG_FILES:
+    hit = read = False  # hit: a file has the name; read: a file was read, with or without it
+    candidates = [config_path] if config_path else [store.default_path(), *CONFIG_FILES]
+    for candidate in candidates:
         path = Path(candidate).expanduser()
         if not path.exists():
             continue
         try:
             options = dict(store.get(name, path=path))
+            hit = read = True
             break
         except store.Missing:
+            read = True
             continue
     use = options.pop("use", name)
     if use in _BUILTIN:
@@ -238,7 +252,12 @@ def get(name: str, config_path: str | Path | None = None) -> tuple[Provider, dic
         if ep.name == use:
             return ep.load()(), options
     available = sorted({*_BUILTIN, *(e.name for e in entry_points(group="nixsci.deploy.providers"))})
-    raise KeyError(f"provider {use!r} (for {name!r}) not found; available: {available}")
+    message = f"provider {use!r} (for {name!r}) not found; available: {available}"
+    if hit:
+        raise KeyError(message)
+    if read:
+        raise Unknown(message)
+    raise store.StoreError(f"provider {name!r} is not built in, and no providers file exists: {[str(Path(c).expanduser()) for c in candidates]}")
 
 
 def acquire(

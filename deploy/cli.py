@@ -16,7 +16,7 @@ import time
 import warnings
 from pathlib import Path
 
-from . import factory, group, leases
+from . import factory, group, leases, store
 from .handles import read, write
 from .resolver import resolve
 
@@ -38,15 +38,24 @@ def _lease_command(args) -> int:
     elif args.action == "ls":
         print("\n".join(leases.names()))
     elif args.action == "show":
-        print(json.dumps(leases.load(args.name).targets, indent=1))
+        targets, why = leases.show(args.name)
+        print(json.dumps(targets, indent=1))
+        if why:
+            print(
+                f"lease {args.name}: {why}; the record is kept and these hosts may no longer be yours",
+                file=sys.stderr,
+            )
     else:
-        leases.release(args.name)
+        why = leases.release(args.name)
+        if why:
+            print(
+                f"lease {args.name}: record dropped; {why}; nothing was released on a host",
+                file=sys.stderr,
+            )
     return 0
 
 
 def _providers_command(args) -> int:
-    from . import store
-
     try:
         if args.action == "add":
             if not args.name:
@@ -85,6 +94,15 @@ def _providers_command(args) -> int:
 
 
 def main(argv=None):
+    """Every lease condition that a command cannot act on comes out here: one line on stderr, exit 1."""
+    try:
+        return _main(argv)
+    except (leases.LeaseError, store.StoreError) as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+def _main(argv=None):
     parser = argparse.ArgumentParser(prog="nixsci deploy")
     parser.add_argument("--config")
     parser.add_argument("--target")
