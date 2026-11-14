@@ -77,7 +77,7 @@ let
   analysisViews = lib.concatMap (p: lib.mapAttrsToList (key: view: { project = p.name; inherit key view; }) p.analyses) projects;
 
   # share: <name>-share.zip, a folder that reads and edits without nix.
-  #   README.md  <name>.pdf  <entry>.tex ...      the LaTeX project, as in the LaTeX zip
+  #   README.txt <name>.pdf  <entry>.tex ...      the LaTeX project, as in the LaTeX zip
   #   figures/<project>/<key>.tex                 figure sources (edit; latexmk rebuilds what changed)
   #   data/<project>/<key>.<ext>                  the tables the figures read (edit; same)
   #   raw/<project>/<key>                         what the project declares in `raw`, and the analysis views
@@ -86,6 +86,7 @@ let
   rawEntries = lib.concatMap (p: lib.mapAttrsToList (k: path: { inherit k path; project = p.name; }) p.raw) projects;
   figureFonts = (t.figure.fonts or { }) != { };
   q = lib.escapeShellArg;
+  pad = n: lib.fixedWidthString (if n < 30 then 30 - n else 2) " " "";
   shareEnv = engines.texEnv (ps: latex.texPkgs ps ++ [ ps.standalone ] ++ t.figure.packages ps);
   shareTexNames = lib.sort (a: b: a < b) (lib.unique (map latex.texName (latex.texPkgs pkgs.texlive ++ [ pkgs.texlive.standalone ] ++ t.figure.packages pkgs.texlive)));
   figs = import ./figures.nix { inherit lib; };
@@ -104,29 +105,26 @@ let
     \providecommand{\nixscipath}[1]{#1}
     ${paramsPrefix}
 '';
-  shareReadme = pkgs.writeText "${name}-share-README.md" (lib.concatStringsSep "\n" ([
-    "# ${name}"
+  shareReadme = pkgs.writeText "${name}-share-README.txt" (lib.concatStringsSep "\n" ([
+    "${name}"
     ""
-    "| path | edit | what |"
-    "|---|---|---|"
-    "| `${name}.pdf` | | built document |"
-    "| `${entry}` ... | yes | LaTeX source |"
-    "| `figures/<project>/<key>.tex` | yes | figure sources |"
-    "| `data/<project>/` | yes | tables the figures read |"
-  ] ++ lib.optional (rawEntries != [ ] || analysisViews != [ ]) "| `raw/<project>/` | | raw inputs the tables come from |"
+    "  ${name}.pdf${pad (lib.stringLength "${name}.pdf")}built document"
+    "  ${entry}, ...${pad (lib.stringLength "${entry}, ...")}source (edit)"
+    "  figures/<project>/*.tex${pad 23}figure sources (edit)"
+    "  data/<project>/${pad 15}tables the figures read (edit); PROVENANCE.tsv"
+  ] ++ lib.optional (rawEntries != [ ] || analysisViews != [ ]) "  raw/<project>/${pad 14}raw runs and analysis scripts"
   ++ [
-    "| `nixsci/` | no | toolkit, style files; `nixsci/<project>/<key>.pdf`: compiled figures |"
+    "  nixsci/${pad 7}toolkit; nixsci/<project>/*.pdf: compiled figures"
     ""
-    "```sh"
-    "${lib.escapeShellArgs command}"
-    "```"
+    "build"
+    "    ${lib.escapeShellArgs command}"
     ""
-    "- `latexmk` rebuilds a figure when its `.tex`, a table in `data/<project>/` or its settings in `nixsci/figures.tsv` changed"
-    "- needs: ${lib.concatStringsSep ", " shareTexNames}"
-    "- engine: ${flag}"
-  ] ++ lib.optional (fontFiles != [ ]) "- `nixsci/fonts`: own licence"
-  ++ [ "- flake: ${if source == null then "unnamed" else source.rev or "uncommitted"}" ]
-  ++ lib.optionals (unclean != [ ]) ([ "" "## untraced" "" ] ++ map (u: "- ${u}") unclean)) + "\n");
+    "rebuilt by latexmk: a figure whose .tex, table or nixsci/figures.tsv entry changed"
+    "needs:  ${lib.concatStringsSep ", " shareTexNames}"
+    "engine: ${flag}"
+  ] ++ lib.optional (fontFiles != [ ]) "fonts:  nixsci/fonts keep their own licence"
+  ++ [ "flake:  ${if source == null then "unnamed" else source.rev or "uncommitted"}" ]
+  ++ lib.optional (unclean != [ ]) "untraced: ${lib.concatStringsSep "; " unclean}") + "\n");
 
   shareTree = pkgs.runCommand "${name}-share-tree" { nativeBuildInputs = [ pkgs.unzip ]; } ''
     ${lib.optionalString figureFonts ''echo "doc: ${name}: share does not support figure fonts (template.figure.fonts)" >&2; exit 1''}
@@ -135,7 +133,7 @@ let
     unzip -q ${zip}/${name}.zip
     rm README.txt
     cp ${pdfBase}/${name}.pdf ${q "${name}.pdf"}
-    cp ${shareReadme} README.md
+    cp ${shareReadme} README.txt
     cp ${figuresTsv} nixsci/figures.tsv
     cp ${figureHead} nixsci/figure-head.tex
     mkdir data
@@ -172,7 +170,7 @@ let
     { nativeBuildInputs = [ pkgs.unzip pkgs.gnugrep ]; } ''
     unzip -q ${shareZip}/${name}-share.zip
     cd ${q name}
-    line=$(grep -m1 '^latexmk ' README.md) || { echo "doc: ${name}: README.md prints no latexmk command" >&2; exit 1; }
+    line=$(grep -m1 '^    latexmk ' README.txt) || { echo "doc: ${name}: README.txt prints no latexmk command" >&2; exit 1; }
     ${lib.concatMapStrings (r: "rm ${q "nixsci/${r.project}/${r.key}.pdf"}\n") rows}
     run() { ${pkgs.coreutils}/bin/env -i PATH=${shareEnv}/bin:${pkgs.coreutils}/bin:${pkgs.bash}/bin TEXMFHOME=/nonexistent sh -c "$line"; }
     run > build.out 2>&1 || { cat build.out; echo "doc: ${name}: the share README's command failed" >&2; exit 1; }

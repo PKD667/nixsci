@@ -60,7 +60,7 @@ nix build .#paper-share      # paper-share.zip; check: .#checks.<system>.paper-s
 
 ```
 paper/
-  README.md           command, packages, flake rev, untraced inputs
+  README.txt          command, packages, flake rev, untraced inputs
   paper.pdf
   main.tex ...        LaTeX source
   figures/<project>/<key>.tex     edit
@@ -76,7 +76,7 @@ cd paper && latexmk -pdf -r nixsci/latexmkrc main.tex   # no nix
 - `nixsci/latexmkrc` rebuilds a figure when its `.tex`, a table it reads, `nixsci/<project>.sty` or `figures.tsv` is newer than its PDF
 - `figures.tsv`: project, key, source, width, data, extra (options, params)
 - check: figure PDFs deleted, command run in a bare PATH, then one figure edited; only that figure may rebuild
-- drafts are not refused; README.md lists untraced inputs
+- drafts are not refused; README.txt lists untraced inputs
 - `raw`: key -> path; read by no build, so no provenance
 - not supported: `template.figure.fonts` (share refuses)
 - the bundle cannot regenerate the data; that needs the flake
