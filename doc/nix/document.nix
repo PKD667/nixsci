@@ -33,7 +33,7 @@ let
       measure = remeasure { inherit name projects; remeasurement = _remeasurement; };
       trees = treeOf { inherit name template projects unclean src; meta = meta'; marker = measure.marker; figureBuild = figs; };
       latex = latexOf { inherit name template projects packages entry unclean; marked = unclean != [ ] || measure.marker != null; inherit (trees) sourceTree; };
-      shipped = publishOf { inherit name template source projects unclean latex; inherit (trees) tree sourceTree fontFiles; };
+      shipped = publishOf { inherit name template source projects unclean latex; inherit (trees) tree sourceTree fontFiles; inherit (figs) variants; };
       dev = devOf { inherit name template entry src srcDir latex; inherit (trees) tree; };
     in
     assert lib.assertMsg (figs.unknownFigures == [ ]) "doc: ${name}: ${lib.concatStringsSep "; " figs.unknownFigures}";
@@ -47,7 +47,7 @@ let
               measuredProjects = map (p: p.withAnalyses replacements) projects;
           in (document (args // { projects = measuredProjects; _remeasurement = remeasurement; })).pdf;
       };
-      inherit (shipped) publish refusals crate zip zipCheck share;
+      inherit (shipped) publish refusals crate zip zipCheck share shareCheck;
       inherit (dev) apps;
       shell = dev.shell;
       inherit unclean;

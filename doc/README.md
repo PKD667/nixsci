@@ -34,7 +34,7 @@ paper = doc.document {
 | `pdf` | the PDF |
 | `zip` | LaTeX source: dereferenced tree, compiled figures, `README.txt` (command, TeX Live packages) |
 | `publish` | dir: `paper.pdf` `paper-latex.zip` `paper-artifact.zip` `SHA256SUMS`; no upload |
-| `share` | `paper-share.zip`: one folder to read and compile |
+| `share` | `paper-share.zip`: editable folder, compiles without nix |
 | `source` | source tree |
 | `crate` | RO-Crate |
 | `unclean` | static inputs + non-clean lab analyses |
@@ -55,21 +55,31 @@ nix build .#paper-publish    # zipCheck compiles the zip alone first
 ### one folder
 
 ```sh
-nix build .#paper-share      # paper-share.zip
+nix build .#paper-share      # paper-share.zip; check: .#checks.<system>.paper-share-check
 ```
 
 ```
 paper/
-  README.md        compile command, packages, flake rev, untraced inputs
+  README.md           command, packages, flake rev, untraced inputs
   paper.pdf
-  tex/             the LaTeX zip, unpacked; compile here
-  data/<project>/  what figures read; PROVENANCE.tsv: traced | untraced
-  raw/<project>/   project `raw` entries + analysis views
-  figures/<project>/<key>.tex
+  main.tex ...        LaTeX source
+  figures/<project>/<key>.tex     edit
+  data/<project>/     tables the figures read; PROVENANCE.tsv   edit
+  raw/<project>/      project `raw` entries + analysis views
+  nixsci/             toolkit; nixsci/<project>/<key>.pdf compiled figures; figures.tsv
 ```
 
-- built after `zipCheck`; drafts are not refused, README.md lists them
+```sh
+cd paper && latexmk -pdf -r nixsci/latexmkrc main.tex   # no nix
+```
+
+- `nixsci/latexmkrc` rebuilds a figure when its `.tex`, a table it reads, `nixsci/<project>.sty` or `figures.tsv` is newer than its PDF
+- `figures.tsv`: project, key, source, width, data, extra (options, params)
+- check: figure PDFs deleted, command run in a bare PATH, then one figure edited; only that figure may rebuild
+- drafts are not refused; README.md lists untraced inputs
 - `raw`: key -> path; read by no build, so no provenance
+- not supported: `template.figure.fonts` (share refuses)
+- the bundle cannot regenerate the data; that needs the flake
 
 zip root: `nixsci.cls` `nixsci.sty` `nixsci/` `README.txt`
 - class at root: `\documentclass` runs before `\usepackage{nixsci}`

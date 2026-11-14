@@ -2,7 +2,7 @@
 #
 #   figureBuild { name; template; projects; figures; } -> { unknownFigures; variants; compile; }
 #   unknownFigures  problems with the document's `figures` argument (a project it does not have)
-#   variants        p -> [ { key; fig; width; paramsTeX; } ]   one per figure of project p, plus the variants asked for
+#   variants        p -> [ { key; from; fig; width; paramsTeX; } ]   `from`: the figure whose source the variant uses   one per figure of project p, plus the variants asked for
 #   compile         p -> variant -> derivation holding <key>.pdf
 # Widths and parameters are computed by figures.nix; this file only places them in a build.
 { pkgs, lib, toolkit, fonts, engines, extension }:
@@ -28,7 +28,7 @@ let
         in
         if p.figures ? ${from}
         then {
-          inherit key;
+          inherit key from;
           fig = p.figures.${from} // lib.optionalAttrs (v' ? options) { inherit (v') options; };
           width = figs.width where t.figure.width (v'.width or t.figure.width);
           paramsTeX = figs.paramsTeX where (v'.params or { });

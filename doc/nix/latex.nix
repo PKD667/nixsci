@@ -2,7 +2,7 @@
 # its receipt.
 #
 #   latex { name; template; projects; packages; entry; sourceTree; unclean; marked; }
-#     -> { flag; texEnv; texNames; command; stem; pdf; }
+#     -> { flag; texEnv; texNames; texPkgs; texName; command; stem; pdf; }
 #   texEnv    texliveSmall with the packages the template, the document and its projects name
 #   texNames  those packages by TeX Live name, sorted (the README lists them)
 #   command   the latexmk invocation; the zip's README prints it and zipCheck runs it
@@ -47,4 +47,4 @@ let
       '{command: $command, exitStatus: 0, texEnvironment: $tex, latexmk: $version, unclean: $unclean}' > $out/receipt.json
   '';
 in
-{ inherit flag texEnv texNames command stem pdf; }
+{ inherit flag texEnv texNames texPkgs texName command stem pdf; }

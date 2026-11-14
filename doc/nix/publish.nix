@@ -6,10 +6,11 @@
 #   publish { name; template; source; projects; unclean; tree; sourceTree; fontFiles; latex; }
 #     -> { crate; zip; zipCheck; refusals; publish; share; }
 { pkgs, lib, crateTool, engines, extension }:
-{ name, template, source, projects, unclean, tree, sourceTree, fontFiles, latex }:
+{ name, template, source, projects, unclean, tree, sourceTree, fontFiles, latex, variants }:
 let
   t = template;
   inherit (latex) flag texEnv texNames command stem;
+  entry = latex.stem + ".tex";
   pdfBase = latex.pdf;
 
   crate = pkgs.runCommand "${name}-ro-crate" { nativeBuildInputs = [ crateTool ]; } ''
@@ -75,51 +76,75 @@ let
 
   analysisViews = lib.concatMap (p: lib.mapAttrsToList (key: view: { project = p.name; inherit key view; }) p.analyses) projects;
 
-  # share: <name>-share.zip, one folder. Compile in tex/ with its README.txt; read data/ and raw/.
-  #   README.md  <name>.pdf  tex/  data/<project>/<key>.<ext>  data/PROVENANCE.tsv
-  #   raw/<project>/<key>  figures/<project>/<key>.tex
-  # tex/ is the LaTeX zip, so zipCheck covers it. No draft is refused: README.md says what is untraced.
-  entries = p: kind: lib.mapAttrsToList (k: e: { inherit k e; project = p.name; }) p.${kind};
-  dataEntries = lib.concatMap (p: entries p "data") projects;
+  # share: <name>-share.zip, a folder that reads and edits without nix.
+  #   README.md  <name>.pdf  <entry>.tex ...      the LaTeX project, as in the LaTeX zip
+  #   figures/<project>/<key>.tex                 figure sources (edit; latexmk rebuilds what changed)
+  #   data/<project>/<key>.<ext>                  the tables the figures read (edit; same)
+  #   raw/<project>/<key>                         what the project declares in `raw`, and the analysis views
+  #   nixsci/<project>/<key>.pdf                  the compiled figures; nixsci/figures.tsv lists them
+  # shareCheck compiles it alone, with the figure PDFs deleted, so every figure is rebuilt from its source.
   rawEntries = lib.concatMap (p: lib.mapAttrsToList (k: path: { inherit k path; project = p.name; }) p.raw) projects;
-  figureEntries = lib.concatMap (p: lib.mapAttrsToList (k: f: { inherit k f; project = p.name; }) p.figures) projects;
+  figureFonts = (t.figure.fonts or { }) != { };
   q = lib.escapeShellArg;
+  shareEnv = engines.texEnv (ps: latex.texPkgs ps ++ [ ps.standalone ] ++ t.figure.packages ps);
+  shareTexNames = lib.sort (a: b: a < b) (lib.unique (map latex.texName (latex.texPkgs pkgs.texlive ++ [ pkgs.texlive.standalone ] ++ t.figure.packages pkgs.texlive)));
+  figs = import ./figures.nix { inherit lib; };
+  paramsPrefix = figs.paramsTeX "" { };
+  rows = lib.concatMap (p: map (v: {
+    project = p.name; inherit (v) key from width;
+    data = lib.concatMapStringsSep "," (d: "${d}${extension p.data.${d}.path}") v.fig.data;
+    extra = lib.concatStringsSep " " (lib.filter (x: x != "") [ v.fig.options (lib.replaceStrings [ "\n" ] [ " " ] (lib.removePrefix "\n" (lib.removePrefix paramsPrefix v.paramsTeX))) ]);
+  }) (variants p)) projects;
+  figuresTsv = pkgs.writeText "${name}-figures.tsv" (
+    "# engine ${flag}\nproject\tkey\tsource\twidth\tdata\textra\n"
+    + lib.concatMapStrings (r: "${r.project}\t${r.key}\t${r.from}\t${r.width}\t${r.data}\t${r.extra}\n") rows);
+  figureHead = pkgs.writeText "${name}-figure-head.tex" ''
+    \documentclass[border=0pt,${t.figure.size}]{standalone}
+    ${t.figure.useTex}${t.figure.preamble}
+    \providecommand{\nixscipath}[1]{#1}
+    ${paramsPrefix}
+'';
   shareReadme = pkgs.writeText "${name}-share-README.md" (lib.concatStringsSep "\n" ([
     "# ${name}"
     ""
-    "| path | what |"
-    "|---|---|"
-    "| `${name}.pdf` | the document |"
-    "| `tex/` | LaTeX source + compiled figures; compiles alone |"
-    "| `data/` | what the figures read; `PROVENANCE.tsv`: traced or not |"
-  ] ++ lib.optional (rawEntries != [ ] || analysisViews != [ ]) "| `raw/` | inputs the data comes from |"
-  ++ lib.optional (figureEntries != [ ]) "| `figures/` | figure sources |"
+    "| path | edit | what |"
+    "|---|---|---|"
+    "| `${name}.pdf` | | built document |"
+    "| `${entry}` ... | yes | LaTeX source |"
+    "| `figures/<project>/<key>.tex` | yes | figure sources |"
+    "| `data/<project>/` | yes | tables the figures read |"
+  ] ++ lib.optional (rawEntries != [ ] || analysisViews != [ ]) "| `raw/<project>/` | | raw inputs the tables come from |"
   ++ [
+    "| `nixsci/` | no | toolkit, style files; `nixsci/<project>/<key>.pdf`: compiled figures |"
     ""
     "```sh"
-    "cd tex"
     "${lib.escapeShellArgs command}"
     "```"
     ""
-    "- needs: ${if texNames == [ ] then "base TeX Live" else lib.concatStringsSep ", " texNames}"
-    "- `tex/README.txt`: engine, fonts"
-    "- flake: ${if source == null then "unnamed" else source.rev or "uncommitted"}"
-  ] ++ lib.optionals (unclean != [ ]) ([ "" "## untraced" "" ] ++ map (u: "- ${u}") unclean)) + "\n");
+    "- `latexmk` rebuilds a figure when its `.tex`, a table in `data/<project>/` or its settings in `nixsci/figures.tsv` changed"
+    "- needs: ${lib.concatStringsSep ", " shareTexNames}"
+    "- engine: ${flag}"
+  ] ++ lib.optional (fontFiles != [ ]) "- `nixsci/fonts`: own licence"
+  ++ [ "- flake: ${if source == null then "unnamed" else source.rev or "uncommitted"}" ]
+  ++ lib.optionals (unclean != [ ]) ([ "" "## untraced" "" ] ++ map (u: "- ${u}") unclean)) + "\n");
 
-  share = pkgs.runCommand "${name}-share" { nativeBuildInputs = [ pkgs.zip pkgs.unzip ]; } ''
-    test -f ${zipCheck}/${name}.pdf
-    mkdir -p $out ${q name}/tex
-    cd ${q name}
-    unzip -q ${zip}/${name}.zip -d tex
+  shareTree = pkgs.runCommand "${name}-share-tree" { nativeBuildInputs = [ pkgs.unzip ]; } ''
+    ${lib.optionalString figureFonts ''echo "doc: ${name}: share does not support figure fonts (template.figure.fonts)" >&2; exit 1''}
+    mkdir -p $out/${q name}
+    cd $out/${q name}
+    unzip -q ${zip}/${name}.zip
+    rm README.txt
     cp ${pdfBase}/${name}.pdf ${q "${name}.pdf"}
     cp ${shareReadme} README.md
+    cp ${figuresTsv} nixsci/figures.tsv
+    cp ${figureHead} nixsci/figure-head.tex
     mkdir data
     printf 'file\tstatus\n' > data/PROVENANCE.tsv
-    ${lib.concatMapStrings (d: ''
-      mkdir -p ${q "data/${d.project}"}
-      cp -RL --no-preserve=mode ${d.e.path} ${q "data/${d.project}/${d.k}${extension d.e.path}"}
-      printf '%s\t%s\n' ${q "${d.project}/${d.k}${extension d.e.path}"} ${q (if d.e.unclean == [ ] then "traced" else "untraced: ${lib.concatStringsSep "; " d.e.unclean}")} >> data/PROVENANCE.tsv
-    '') dataEntries}
+    ${lib.concatMapStrings (p: lib.concatStrings (lib.mapAttrsToList (k: d: ''
+      mkdir -p ${q "data/${p.name}"}
+      cp -RL --no-preserve=mode ${d.path} ${q "data/${p.name}/${k}${extension d.path}"}
+      printf '%s\t%s\n' ${q "${p.name}/${k}${extension d.path}"} ${q (if d.unclean == [ ] then "traced" else "untraced: ${lib.concatStringsSep "; " d.unclean}")} >> data/PROVENANCE.tsv
+    '') p.data)) projects}
     ${lib.concatMapStrings (r: ''
       mkdir -p ${q "raw/${r.project}"}
       cp -RL --no-preserve=mode ${r.path} ${q "raw/${r.project}/${r.k}"}
@@ -128,13 +153,48 @@ let
       mkdir -p ${q "raw/${a.project}/${a.key}"}
       cp -RL --no-preserve=mode ${a.view}/. ${q "raw/${a.project}/${a.key}"}/
     '') analysisViews}
-    ${lib.concatMapStrings (f: ''
-      mkdir -p ${q "figures/${f.project}"}
-      cp ${f.f.src} ${q "figures/${f.project}/${f.k}.tex"}
-    '') figureEntries}
+    ${lib.concatMapStrings (p: lib.concatStrings (lib.mapAttrsToList (k: f: ''
+      mkdir -p ${q "figures/${p.name}"}
+      cp ${f.src} ${q "figures/${p.name}/${k}.tex"}
+    '') p.figures)) projects}
+  '';
+
+  shareZip = pkgs.runCommand "${name}-share-zip" { nativeBuildInputs = [ pkgs.zip ]; } ''
+    mkdir $out work
+    cp -R --no-preserve=mode ${shareTree}/. work/
+    cd work
     find . -exec touch -h -d @0 {} +
-    cd ..
     find ${q name} -type f -printf '%p\n' | LC_ALL=C sort | zip -X -D -q $out/${q "${name}-share.zip"} -@
+  '';
+
+  # With the figure PDFs deleted, the README's command rebuilds them and the document.
+  shareCheck = pkgs.runCommand "${name}-share-check"
+    { nativeBuildInputs = [ pkgs.unzip pkgs.gnugrep ]; } ''
+    unzip -q ${shareZip}/${name}-share.zip
+    cd ${q name}
+    line=$(grep -m1 '^latexmk ' README.md) || { echo "doc: ${name}: README.md prints no latexmk command" >&2; exit 1; }
+    ${lib.concatMapStrings (r: "rm ${q "nixsci/${r.project}/${r.key}.pdf"}\n") rows}
+    run() { ${pkgs.coreutils}/bin/env -i PATH=${shareEnv}/bin:${pkgs.coreutils}/bin:${pkgs.bash}/bin TEXMFHOME=/nonexistent sh -c "$line"; }
+    run > build.out 2>&1 || { cat build.out; echo "doc: ${name}: the share README's command failed" >&2; exit 1; }
+    ${lib.concatMapStrings (r: "test -s ${q "nixsci/${r.project}/${r.key}.pdf"} || { echo 'doc: figure ${r.project}/${r.key} was not rebuilt' >&2; exit 1; }\n") rows}
+    test -s ${q "${stem}.pdf"}
+    if grep -nE "There were undefined references|Citation .* undefined|Reference .* undefined" ${stem}.log; then
+      echo "doc: ${name}: the share leaves an undefined reference" >&2; exit 1
+    fi
+    # An edit: the first figure's source changes and only that figure is built again.
+    ${lib.optionalString (rows != [ ]) (let r = lib.head rows; in ''
+      echo '%' >> ${q "figures/${r.project}/${r.from}.tex"}
+      run > edit.out 2>&1 || { cat edit.out; echo "doc: ${name}: the share does not build after an edit" >&2; exit 1; }
+      [ "$(grep -c '^nixsci: figure' edit.out)" = ${toString (lib.length (lib.filter (x: x.from == r.from && x.project == r.project) rows))} ] \
+        || { cat edit.out; echo "doc: ${name}: an edit to figures/${r.project}/${r.from}.tex rebuilt the wrong figures" >&2; exit 1; }
+    '')}
+    mkdir $out
+  '';
+
+  share = pkgs.runCommand "${name}-share" { } ''
+    test -d ${shareCheck}
+    mkdir $out
+    cp ${shareZip}/${name}-share.zip $out/
   '';
 
   # publish: the document, its LaTeX project, and the reproduction artifact, with SHA256SUMS.
@@ -160,4 +220,4 @@ let
     sha256sum $files > SHA256SUMS
   '';
 in
-{ inherit crate zip zipCheck refusals publish share; }
+{ inherit crate zip zipCheck refusals publish share shareCheck; }

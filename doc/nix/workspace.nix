@@ -189,6 +189,6 @@ in
   apps.${system} = per (n: x: { ${n} = x.out.apps.default; "${n}-open" = x.out.apps.open; } // x.extraApps);
   devShells.${system} = lib.mapAttrs (_: x: x.out.shell) documents;
   checks.${system} = per (n: x:
-    lib.optionalAttrs (x.out ? zipCheck) { "${n}-zip-check" = x.out.zipCheck; } // x.extraChecks);
+    lib.optionalAttrs (x.out ? zipCheck) { "${n}-zip-check" = x.out.zipCheck; "${n}-share-check" = x.out.shareCheck; } // x.extraChecks);
   lib = lib.mapAttrs (_: p: p.passthru) (lib.filterAttrs (_: p: p.passthru != null) projects);
 }

@@ -11,3 +11,40 @@ $ENV{SOURCE_DATE_EPOCH} = 315532800;
 # writable (a container, a clean environment) it gets a scratch directory.
 use File::Temp qw(tempdir);
 $ENV{HOME} = tempdir(CLEANUP => 1) unless defined $ENV{HOME} && -w $ENV{HOME};
+
+# Figures of a shared bundle. nixsci/figures.tsv (project, key, source, width, data, extra) lists them; each is
+# figures/<project>/<source>.tex typeset standalone into nixsci/<project>/<key>.pdf, from inside nixsci/
+# (the style, the assets and the data are found from there). A figure is rebuilt when its PDF is missing
+# or when its source, the tables it names (data/<project>/), the style or the settings are newer than it.
+sub nixsci_figures {
+  my $list = 'nixsci/figures.tsv';
+  open(my $fh, '<', $list) or return;
+  my @rows = <$fh>; close $fh;
+  my ($engine) = (shift(@rows) =~ /^# engine (\S+)/) or die "nixsci: $list: first line must be '# engine <latexmk flag>'\n";
+  shift @rows;
+  my $head = do { local (@ARGV, $/) = ('nixsci/figure-head.tex'); <> };
+  my $mtime = sub { my @s = stat($_[0]); @s ? $s[9] : 0 };
+  my $newest = sub { my $m = 0; for (@_) { my $t = $mtime->($_); $m = $t if $t > $m } $m };
+  for my $row (@rows) {
+    chomp $row;
+    my ($p, $key, $src, $width, $data, $extra) = split /\t/, $row, 6;
+    my $pdf = "nixsci/$p/$key.pdf";
+    my $tex = "figures/$p/$src.tex";
+    die "nixsci: figure $p/$key: $tex is missing\n" unless -f $tex;
+    my @deps = ($tex, $list, 'nixsci/figure-head.tex', "nixsci/$p.sty", map { "data/$p/$_" } split(/,/, $data));
+    next if -f $pdf && $mtime->($pdf) >= $newest->(@deps);
+    print STDERR "nixsci: figure $p/$key\n";
+    my $tmp = tempdir(CLEANUP => 1);
+    open(my $w, '>', "$tmp/figure.tex") or die "nixsci: $tmp: $!\n";
+    print $w $head;
+    print $w "\\usepackage{$p}\n" if -f "nixsci/$p.sty";
+    print $w "\\def\\datadir{../data/$p}\\def\\figwidth{$width}\n", defined $extra ? "$extra\n" : '';
+    print $w "\\begin{document}\\input{../$tex}\\end{document}\n";
+    close $w;
+    my @cmd = ('latexmk', $engine, '-interaction=nonstopmode', '-halt-on-error', "-outdir=$tmp", "$tmp/figure.tex");
+    my $status = system('sh', '-c', 'cd nixsci && exec "$@" >"$0/out" 2>&1', $tmp, @cmd);
+    if ($status != 0) { system('cat', "$tmp/figure.log") if -f "$tmp/figure.log"; die "nixsci: figure $p/$key failed (source $tex)\n" }
+    system('cp', "$tmp/figure.pdf", $pdf) == 0 or die "nixsci: cannot write $pdf\n";
+  }
+}
+nixsci_figures();
