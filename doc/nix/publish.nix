@@ -1,10 +1,11 @@
 # What a document ships: the RO-Crate, the LaTeX zip (and the check that it compiles alone), and the
-# `publish` directory with the PDF, the zip, the reproduction artifact and SHA256SUMS. `publish` is
+# `publish` directory with the PDF, the zip, the reproduction artifact and SHA256SUMS, and `share`:
+# one zip to read and compile (tex/), with the data the figures read and the raw inputs behind it. `publish` is
 # refused at build time when the document is a draft or its flake has uncommitted changes.
 #
 #   publish { name; template; source; projects; unclean; tree; sourceTree; fontFiles; latex; }
-#     -> { crate; zip; zipCheck; refusals; publish; }
-{ pkgs, lib, crateTool, engines }:
+#     -> { crate; zip; zipCheck; refusals; publish; share; }
+{ pkgs, lib, crateTool, engines, extension }:
 { name, template, source, projects, unclean, tree, sourceTree, fontFiles, latex }:
 let
   t = template;
@@ -74,6 +75,68 @@ let
 
   analysisViews = lib.concatMap (p: lib.mapAttrsToList (key: view: { project = p.name; inherit key view; }) p.analyses) projects;
 
+  # share: <name>-share.zip, one folder. Compile in tex/ with its README.txt; read data/ and raw/.
+  #   README.md  <name>.pdf  tex/  data/<project>/<key>.<ext>  data/PROVENANCE.tsv
+  #   raw/<project>/<key>  figures/<project>/<key>.tex
+  # tex/ is the LaTeX zip, so zipCheck covers it. No draft is refused: README.md says what is untraced.
+  entries = p: kind: lib.mapAttrsToList (k: e: { inherit k e; project = p.name; }) p.${kind};
+  dataEntries = lib.concatMap (p: entries p "data") projects;
+  rawEntries = lib.concatMap (p: lib.mapAttrsToList (k: path: { inherit k path; project = p.name; }) p.raw) projects;
+  figureEntries = lib.concatMap (p: lib.mapAttrsToList (k: f: { inherit k f; project = p.name; }) p.figures) projects;
+  q = lib.escapeShellArg;
+  shareReadme = pkgs.writeText "${name}-share-README.md" (lib.concatStringsSep "\n" ([
+    "# ${name}"
+    ""
+    "| path | what |"
+    "|---|---|"
+    "| `${name}.pdf` | the document |"
+    "| `tex/` | LaTeX source + compiled figures; compiles alone |"
+    "| `data/` | what the figures read; `PROVENANCE.tsv`: traced or not |"
+  ] ++ lib.optional (rawEntries != [ ] || analysisViews != [ ]) "| `raw/` | inputs the data comes from |"
+  ++ lib.optional (figureEntries != [ ]) "| `figures/` | figure sources |"
+  ++ [
+    ""
+    "```sh"
+    "cd tex"
+    "${lib.escapeShellArgs command}"
+    "```"
+    ""
+    "- needs: ${if texNames == [ ] then "base TeX Live" else lib.concatStringsSep ", " texNames}"
+    "- `tex/README.txt`: engine, fonts"
+    "- flake: ${if source == null then "unnamed" else source.rev or "uncommitted"}"
+  ] ++ lib.optionals (unclean != [ ]) ([ "" "## untraced" "" ] ++ map (u: "- ${u}") unclean)) + "\n");
+
+  share = pkgs.runCommand "${name}-share" { nativeBuildInputs = [ pkgs.zip pkgs.unzip ]; } ''
+    test -f ${zipCheck}/${name}.pdf
+    mkdir -p $out ${q name}/tex
+    cd ${q name}
+    unzip -q ${zip}/${name}.zip -d tex
+    cp ${pdfBase}/${name}.pdf ${q "${name}.pdf"}
+    cp ${shareReadme} README.md
+    mkdir data
+    printf 'file\tstatus\n' > data/PROVENANCE.tsv
+    ${lib.concatMapStrings (d: ''
+      mkdir -p ${q "data/${d.project}"}
+      cp -RL --no-preserve=mode ${d.e.path} ${q "data/${d.project}/${d.k}${extension d.e.path}"}
+      printf '%s\t%s\n' ${q "${d.project}/${d.k}${extension d.e.path}"} ${q (if d.e.unclean == [ ] then "traced" else "untraced: ${lib.concatStringsSep "; " d.e.unclean}")} >> data/PROVENANCE.tsv
+    '') dataEntries}
+    ${lib.concatMapStrings (r: ''
+      mkdir -p ${q "raw/${r.project}"}
+      cp -RL --no-preserve=mode ${r.path} ${q "raw/${r.project}/${r.k}"}
+    '') rawEntries}
+    ${lib.concatMapStrings (a: ''
+      mkdir -p ${q "raw/${a.project}/${a.key}"}
+      cp -RL --no-preserve=mode ${a.view}/. ${q "raw/${a.project}/${a.key}"}/
+    '') analysisViews}
+    ${lib.concatMapStrings (f: ''
+      mkdir -p ${q "figures/${f.project}"}
+      cp ${f.f.src} ${q "figures/${f.project}/${f.k}.tex"}
+    '') figureEntries}
+    find . -exec touch -h -d @0 {} +
+    cd ..
+    find ${q name} -type f -printf '%p\n' | LC_ALL=C sort | zip -X -D -q $out/${q "${name}-share.zip"} -@
+  '';
+
   # publish: the document, its LaTeX project, and the reproduction artifact, with SHA256SUMS.
   publishDir = pkgs.runCommand "${name}-publish" { nativeBuildInputs = [ pkgs.zip ]; } ''
     # The zip is only shipped once it has compiled alone with its README's command (zipCheck).
@@ -97,4 +160,4 @@ let
     sha256sum $files > SHA256SUMS
   '';
 in
-{ inherit crate zip zipCheck refusals publish; }
+{ inherit crate zip zipCheck refusals publish share; }

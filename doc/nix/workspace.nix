@@ -31,7 +31,7 @@ let
       else lib.concatStringsSep "-" (lib.takeEnd (if d.kind == "document" then 2 else 1) ps);
 
   schema = {
-    project = [ "name" "style" "packages" "files" "data" "figures" "values" "bib" "passthru" ];
+    project = [ "name" "style" "packages" "files" "data" "figures" "values" "raw" "bib" "passthru" ];
     template = [ "name" "files" "fonts" "class" "use" "style" "engine" "medium" "meta" "render" "figure" "packages" ];
     document = [ "name" "src" "entry" "template" "meta" "projects" "figures" "packages" "apps" "checks" ];
   };
@@ -97,6 +97,7 @@ let
       packages = packagesOf (a.packages or [ ]);
       data = a.data or { };
       values = a.values or { };
+      raw = lib.mapAttrs (_: pathIn dir) (a.raw or { });
     } // { passthru = a.passthru or null; };
 
   mkTemplate = d: a: name:
@@ -183,6 +184,7 @@ in
     "${n}-source" = d.source;
     "${n}-crate" = d.crate;
     "${n}-zip" = d.zip;
+    "${n}-share" = d.share;
   });
   apps.${system} = per (n: x: { ${n} = x.out.apps.default; "${n}-open" = x.out.apps.open; } // x.extraApps);
   devShells.${system} = lib.mapAttrs (_: x: x.out.shell) documents;

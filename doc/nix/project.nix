@@ -1,5 +1,6 @@
 # doc.project: what several documents share (a style, files, data, figures, values, a bibliography).
 # See doc.nix for the arguments; this is the function and the provenance it records.
+# `raw` (key -> path) is shipped by `share` only: it is read by no build, so it carries no provenance.
 { lib, provenance, pkgNames }:
 let
   inherit (provenance) entry analysesOf replaceOutput;
@@ -12,6 +13,7 @@ let
     , data ? { }
     , figures ? { }
     , values ? { }
+    , raw ? { }
     , bib ? null
     }:
     let
@@ -31,7 +33,7 @@ let
       values' = lib.mapAttrs (_: entry) values;
     in
     {
-      inherit name style bib;
+      inherit name style bib raw;
       packages = pkgNames packages;
       files = files';
       data = data';

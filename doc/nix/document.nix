@@ -6,7 +6,7 @@
 #   remeasure   the lab analyses it reads, and the plan to measure them again       (remeasure.nix)
 #   tree        the tree of toolkit, template, projects and figures, + the source   (tree.nix)
 #   latex       the TeX environment, the command, the PDF                           (latex.nix)
-#   publish     crate, zip, zipCheck, publish                                        (publish.nix)
+#   publish     crate, zip, zipCheck, publish, share                                       (publish.nix)
 #   dev         the dev shell and the apps                                           (dev.nix)
 { pkgs, lib, modules, templates, provenance }:
 let
@@ -47,7 +47,7 @@ let
               measuredProjects = map (p: p.withAnalyses replacements) projects;
           in (document (args // { projects = measuredProjects; _remeasurement = remeasurement; })).pdf;
       };
-      inherit (shipped) publish refusals crate zip zipCheck;
+      inherit (shipped) publish refusals crate zip zipCheck share;
       inherit (dev) apps;
       shell = dev.shell;
       inherit unclean;

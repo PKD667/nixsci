@@ -41,7 +41,7 @@
 #     remeasure.nix   the lab analyses it reads and the plan to measure them again
 #     tree.nix        the tree under nixsci/ and the source tree
 #     latex.nix       the TeX environment, the command, the PDF
-#     publish.nix     crate, zip, zipCheck, publish
+#     publish.nix     crate, zip, zipCheck, publish, share
 #     dev.nix         the dev shell and the apps
 #   workspace.nix                           a whole flake of documents found by directory convention
 { pkgs, crateTool, cliTool ? null }:
@@ -63,7 +63,7 @@ let
     remeasure = import ./remeasure.nix { inherit pkgs lib provenance; };
     treeOf = import ./tree.nix { inherit pkgs lib toolkit fonts generatedLines extension; };
     latexOf = import ./latex.nix { inherit pkgs lib engines pkgNames; };
-    publishOf = import ./publish.nix { inherit pkgs lib crateTool engines; };
+    publishOf = import ./publish.nix { inherit pkgs lib crateTool engines extension; };
     devOf = import ./dev.nix { inherit pkgs lib cliTool; };
   };
 in
