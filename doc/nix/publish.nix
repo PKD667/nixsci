@@ -32,18 +32,18 @@ let
   # zipCheck runs the command line this prints.
   engineName = engines.name t.engine;
   readme = pkgs.writeText "${name}-README.txt" (lib.concatStringsSep "\n" ([
-    "${name}-latex.zip: the LaTeX source of ${name}, with its figures and style files."
-    "Unzip it into an empty directory, then run this in that directory:"
+    "${name}-latex.zip"
+    "unzip in an empty directory, then:"
     ""
     "    ${lib.escapeShellArgs command}"
     ""
-    "That writes ${stem}.pdf. ${if texNames == [ ] then "It needs no TeX Live packages beyond the base install." else "It needs these TeX Live packages (texliveSmall; the packages they depend on come with them): ${lib.concatStringsSep ", " texNames}."}"
-    ""
-    "nixsci/latexmkrc fixes the PDF's date, so the same source gives the same bytes as the published PDF."
+    "out:    ${stem}.pdf"
+    "needs:  ${if texNames == [ ] then "base TeX Live" else "TeX Live (texliveSmall + dependencies): ${lib.concatStringsSep ", " texNames}"}"
+    "date:   fixed by nixsci/latexmkrc; same source, same bytes"
   ] ++ lib.optionals (engineName != null) [
-    "The engine is ${engineName}: the command above passes ${flag}, so run it exactly as written."
-    "Overleaf: Menu > Compiler, choose ${engineName}."
-  ] ++ lib.optional (fontFiles != [ ]) "The fonts under nixsci/fonts keep their own licence.") + "\n");
+    "engine: ${engineName}; the command passes ${flag}"
+    "        Overleaf: Menu > Compiler > ${engineName}"
+  ] ++ lib.optional (fontFiles != [ ]) "fonts:  nixsci/fonts keep their own licence") + "\n");
 
   # The LaTeX project: the source tree and README.txt. Sorted names and fixed times, so two
   # builds give the same bytes.

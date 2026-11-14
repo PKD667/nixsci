@@ -1,14 +1,13 @@
 # nixsci doc
 
-`nixsci.lib.doc { inherit pkgs; }` returns `project`, `template`, `templates`, `document`, `static` and `output`. The full signatures are in `nix/doc.nix`.
-
 ```nix
 doc = nixsci.lib.doc { inherit pkgs; };
+# project template templates document static output    (signatures: nix/doc.nix)
 
 p = doc.project {
   name = "p";
   style = ./p.sty;                                   # \usepackage{p}
-  packages = ps: [ ps.pgfplots ];                    # TeX packages the style and figures need
+  packages = ps: [ ps.pgfplots ];                    # TeX packages style + figures need
   files.assets = ./assets;                           # p/assets/...
   data.band = doc.static ./data/band.tsv;            # read by figures; static = untraced
   figures.band = { src = ./figures/band.tex; data = [ "band" ]; };   # p/band.pdf
@@ -18,71 +17,130 @@ p = doc.project {
 
 paper = doc.document {
   name = "paper";
-  src = ./paper;                     # holds main.tex, which names its class
-  template = doc.templates.plain;  # or a template from doc.template
-  meta = { };                      # checked against the template's slots
+  src = ./paper;                     # main.tex, names its class
+  template = doc.templates.plain;    # or doc.template {...}
+  meta = { };                        # checked against template slots
   projects = [ p ];
-  figures.p.band = "8.6cm";        # width for this document; { from; width; options; } adds a variant
-  source = self;                   # lets publish check for uncommitted changes
+  figures.p.band = "8.6cm";          # width here; { from; width; options; } = variant
+  source = self;                     # publish checks uncommitted changes
 };
-# paper.pdf  paper.publish  paper.refusals  paper.source  paper.crate  paper.zip  paper.shell  paper.apps  paper.unclean
 ```
 
-`paper.publish` builds a directory (after `zipCheck` has compiled the zip alone) containing `paper.pdf`, `paper-latex.zip`, `paper-artifact.zip`, and `SHA256SUMS`. The LaTeX archive includes the dereferenced source tree, compiled figures, and a README with its compile command and TeX Live package requirements. The artifact archive contains the RO-Crate plus analysis views available through project outputs; these views are not full raw experiment runs. The checksum file covers the three sibling deliverables. No upload occurs.
+## outputs
 
-## Figures
+| `paper.*` | is |
+|---|---|
+| `pdf` | the PDF |
+| `zip` | LaTeX source: dereferenced tree, compiled figures, `README.txt` (command, TeX Live packages) |
+| `publish` | dir: `paper.pdf` `paper-latex.zip` `paper-artifact.zip` `SHA256SUMS`; no upload |
+| `source` | source tree |
+| `crate` | RO-Crate |
+| `unclean` | static inputs + non-clean lab analyses |
+| `refusals` | why `publish` fails |
+| `shell` `apps` | dev shell, apps |
 
-Each figure is compiled in its own build, with the `standalone` class, the project's style and the template's `figure` settings (`width`, `size`, `preamble`, `packages`). In that build, `\datadir` holds the declared data as `<key>.<ext>`, `\figwidth` is the requested width, and the project's files are at `p/<key>`. The PDF is placed at `p/<figure>.pdf` in the document's tree.
+## share
 
-## Values
+```sh
+nix build .#paper-zip        # compiles alone; README.txt has the command
+nix build .#paper-publish    # zipCheck compiles the zip alone first
+```
 
-Each `values` entry is a JSON file. Its scalars become `\val{p/<entry>.<path>}`, where `<path>` is the JSON path joined with dots. Strings are escaped for TeX, so a `%` or `_` in an analysis's output is text, not markup; numbers print as JSON writes them. `\val` with an unknown key is a LaTeX error, and a key with `%`, `#`, `\`, `{` or `}` in it is an error at build time.
+- `publish` fails: `unclean` not empty | `source` missing | uncommitted changes
+- `paper-artifact.zip`: RO-Crate + analysis views from project outputs; not full raw runs
+- `SHA256SUMS`: pdf + both zips
 
-## Templates
+zip root: `nixsci.cls` `nixsci.sty` `nixsci/` `README.txt`
+- class at root: `\documentclass` runs before `\usepackage{nixsci}`
+- `README.txt`: engine, Overleaf selection
 
-`doc.template { name; files; packages; engine; meta; render; figure; }`. `meta` maps each slot to `"required"` or `"optional"`; `meta = null` accepts any slots. `render` turns the document's `meta` into TeX, which `nixsci.sty` reads when it loads. A template's class must load `nixsci` after defining what `render` sets. `doc.templates` has `plain`, `paper`, `slides` and `poster`.
+## figures
 
-## Provenance
+- own build each: `standalone` + project style + template `figure` (`width` `size` `preamble` `packages`)
+- `\datadir`: declared data as `<key>.<ext>`
+- `\figwidth`: requested width
+- project files: `p/<key>`
+- output: `p/<figure>.pdf` in document tree
 
-`unclean` lists every input marked `static`, and every lab analysis that is not clean. If the list is not empty, each page of the PDF gets a DRAFT line, and a document whose TeX never loads `nixsci` does not build at all, because it could not show that line. An analysis that is not clean has `-nixsci-draft` in its derivation name, and `doc.project` refuses a plain string naming one of its files (`"${analysis}/file"`), which would carry no provenance: write `doc.output analysis "file"`. Reading a draft through a derivation of your own that copies its output is not caught yet. `crate` is the RO-Crate; `publish` is the four-file directory above. Its build fails with `refusals` when `unclean` is not empty, when `source` is missing, or when the flake has uncommitted changes. `zip` remains the LaTeX source archive.
+## values
 
-## Workspace
+- entry = JSON file; scalar -> `\val{p/<entry>.<path>}`, path = JSON path, dot-joined
+- strings TeX-escaped (`%` `_` are text); numbers as JSON prints
+- unknown key: LaTeX error
+- key with `% # \ { }`: build error
 
-`nixsci.lib.workspace { inherit inputs; root = ./.; }` is a whole flake. It finds each document by convention: a directory with `project.nix`, `document.nix` or `template.nix`. A project's `flake.nix` is one line that calls it.
+## templates
 
-## Editing
+`doc.template { name; files; packages; engine; meta; render; figure; }`
 
-`nix run .#<doc>` links the assembled tree to `<flake root>/.nixsci/doc/<doc>`, sets `TEXINPUTS` and runs `latexmk -pvc` in `srcDir`. The flake root is the git toplevel, else the nearest directory with a `flake.nix`. Nothing else is written. The shell's `latexmk` passes `\nixsciroot`, the absolute path of `nixsci/` in that link. After editing a figure source, run `nix run` again.
+- `meta`: slot -> `"required"` | `"optional"`; `null` = any slots
+- `render`: `meta` -> TeX, read by `nixsci.sty` at load
+- class loads `nixsci` after what `render` sets
+- `doc.templates`: `plain` `paper` `slides` `poster`
 
-The zip has `nixsci.cls`, `nixsci.sty`, `nixsci/` and `README.txt` at its root. A class sits at the root because `\documentclass` runs before `\usepackage{nixsci}`. The README names the engine and says how to select it on Overleaf.
+## provenance
 
-## Remeasure
+- `unclean` not empty: DRAFT line on every page
+- doc whose TeX never loads `nixsci`: no build (cannot show the line)
+- non-clean analysis: `-nixsci-draft` in derivation name
+- `doc.project` refuses `"${analysis}/file"` (no provenance); write `doc.output analysis "file"`
+- not caught: draft read through own derivation that copies its output
 
-`nix run .#<doc> -- --remeasure --level 0.99 --output DIR` runs the same operation from the document app.
+## workspace
 
-An exported PDF package exposes `measurementPlan` and `withMeasurements`. Run `nixsci doc remeasure FLAKE#DOC --level 0.95 --output DIR` to execute every job in its original experiment specs with the original closures, in isolated empty stores, and build a fresh PDF from those locks. The output directory must be empty; failed runs retain diagnostics but cannot leave a stale PDF looking successful. `reports/` contains each claim comparison and `summary.json`; the PDF marks every page with the contradicted, inconclusive and unsupported counts. Confidence is a two-sided interval at the requested per-claim level, not a joint guarantee. No machine-hardware comparison is made. `formalVerification: not-performed` in statistical reports means provenance checks are not proofs.
+```nix
+nixsci.lib.workspace { inherit inputs; root = ./.; }   # whole flake; flake.nix is one line
+```
 
-Analyses without declared claims are marked unjudged, not supported. Static inputs and experiments recorded by hand cannot be remeasured.
+- document = dir with `project.nix` | `document.nix` | `template.nix`
+- name = dir; document = last two path parts
+- skipped: `archive` `node_modules` `.*` `result*`
 
-The remeasurement path changes only lock inputs and analysis outputs. It does not override the code flake, make temporary commits, or modify the source checkout.
+## edit
 
-## Source layout
+```sh
+nix run .#<doc>
+```
 
-`doc/nix/doc.nix` is the entry point and only wires modules, each with one job and explicit inputs:
+- links tree to `<flake root>/.nixsci/doc/<doc>`; sets `TEXINPUTS`; `latexmk -pvc` in `srcDir`
+- flake root = git toplevel, else nearest dir with `flake.nix`; nothing else written
+- shell `latexmk` passes `\nixsciroot` = absolute path of `nixsci/` in the link
+- after editing a figure source: `nix run` again
+
+## remeasure
+
+```sh
+nix run .#<doc> -- --remeasure --level 0.99 --output DIR
+nixsci doc remeasure FLAKE#DOC --level 0.95 --output DIR     # exported PDF package: measurementPlan, withMeasurements
+```
+
+- runs every job of the original experiment specs, original closures, isolated empty stores; fresh PDF from those locks
+- `DIR` empty; failed runs keep diagnostics, no stale PDF
+- `reports/`: claim comparisons, `summary.json`
+- PDF: every page marks contradicted | inconclusive | unsupported counts
+- level: two-sided interval per claim; not joint
+- no machine-hardware comparison
+- `formalVerification: not-performed`: provenance checks are not proofs
+- no declared claims: unjudged, not supported
+- static inputs, hand-recorded experiments: cannot remeasure
+- changes: lock inputs, analysis outputs only; no code-flake override, no temp commits, no source-checkout change
+
+## source layout
+
+`nix/doc.nix` wires modules.
 
 | module | does |
 |---|---|
-| `template.nix`, `fonts.nix`, `figures.nix` | what a document is typeset with; figure widths and parameters |
-| `provenance.nix`, `project.nix` | `static`, `output`, and `doc.project` with what its inputs can be traced to |
-| `document.nix` | `doc.document`: the wiring of the stages below |
-| `meta.nix` | `meta` against the template's slots |
-| `figure-build.nix` | each figure variant, compiled on its own |
-| `remeasure.nix` | the lab analyses a document reads, and the plan to measure them again |
-| `tree.nix`, `values.jq` | the tree under `nixsci/` (and `generated.tex`, with values escaped for TeX); the source tree |
-| `latex.nix` | the TeX environment, the command, the PDF and its receipt |
-| `publish.nix` | the crate, the zip and its check, `publish` |
-| `dev.nix` | the dev shell and the apps |
-| `workspace.nix` | a whole flake of documents found by directory convention |
+| `template.nix` `fonts.nix` `figures.nix` | typesetting; figure widths, parameters |
+| `provenance.nix` `project.nix` | `static`, `output`, `doc.project` |
+| `document.nix` | `doc.document`; wires the stages below |
+| `meta.nix` | `meta` against template slots |
+| `figure-build.nix` | each figure variant |
+| `remeasure.nix` | lab analyses a document reads; plan to measure again |
+| `tree.nix` `values.jq` | tree under `nixsci/`, `generated.tex` (values TeX-escaped); source tree |
+| `latex.nix` | TeX env, command, PDF, receipt |
+| `publish.nix` | crate, zip + check, `publish` |
+| `dev.nix` | dev shell, apps |
+| `workspace.nix` | flake of documents by directory convention |
 
-The TeX side is `doc/files/nixsci.sty`, read in four parts (what a document calls, the seam with Nix, the
-media, loading); `doc/INTERFACE.md` is the contract between the two.
+TeX side: `files/nixsci.sty` (document calls | Nix seam | media | loading). Contract: `INTERFACE.md`.
