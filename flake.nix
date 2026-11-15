@@ -1,5 +1,5 @@
 {
-  description = "nixsci: a science stack on Nix - deploy, lab, work";
+  description = "nixsci: a science stack on Nix";
 
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
   # The rootless bootstrap (deploy/nix-bootstrap.nix). Deliberately not `follows = nixpkgs`: the cache holds this
