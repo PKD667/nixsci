@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 import unittest.mock
+from pathlib import Path
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -68,7 +69,36 @@ class StaticHosts(unittest.TestCase):
                 )
 
 
+def _executable(directory, body=b"#!/bin/sh\n"):
+    path = os.path.join(directory, "nix")
+    with open(path, "wb") as f:
+        f.write(body)
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+    return Path(path)
+
+
 class Bootstrap(unittest.TestCase):
+    def rootless(self, **kw):
+        # No nix may run: a default bootstrap that reaches `nix build` fails the test here.
+        with unittest.mock.patch("nixsci.deploy.nix.run", side_effect=AssertionError("nix ran")), \
+                unittest.mock.patch("nixsci.deploy.backend.resolve_bootstrap",
+                                    side_effect=AssertionError("nix build ran")):
+            return SSH(host="me@a", system="x86_64-linux", store="/s", run_root="/r",
+                       remote_bootstrap="/b/nix", **kw)
+
+    def test_a_rootless_target_without_bootstrap_takes_the_embedded_binary(self):
+        embedded = _executable(tempfile.mkdtemp(), b"embedded nix\n")
+        with unittest.mock.patch("nixsci.deploy.backend.EMBEDDED_BOOTSTRAP", embedded):
+            b = self.rootless()
+        self.assertEqual((b.bootstrap, b.nix), (str(embedded), str(embedded)))
+        self.assertEqual(b.bootstrap_sha256, hashlib.sha256(b"embedded nix\n").hexdigest())
+
+    def test_without_the_embedded_binary_the_error_says_so_and_nothing_is_built(self):
+        absent = Path(tempfile.mkdtemp()) / "_bootstrap" / "nix"
+        with unittest.mock.patch("nixsci.deploy.backend.EMBEDDED_BOOTSTRAP", absent):
+            with self.assertRaisesRegex(ValueError, "source checkout.*nix-rootless"):
+                self.rootless()
+
     def test_a_wrong_pinned_hash_for_a_reference_is_refused(self):
         path = os.path.join(tempfile.mkdtemp(), "nix")
         with open(path, "wb") as f:
@@ -91,13 +121,12 @@ class Bootstrap(unittest.TestCase):
 class Executable(unittest.TestCase):
     """The ssh and scp executables are configuration: a word list or one string, never letters."""
 
-    def setUp(self):  # no nix here: the default bootstrap is resolved to a file that exists
+    def setUp(self):  # no embedded Nix in a checkout: the default bootstrap is a file that exists
         path = os.path.join(tempfile.mkdtemp(), "nix")
         with open(path, "wb") as f:
             f.write(b"#!/bin/sh\n")
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
-        patch = unittest.mock.patch("nixsci.deploy.backend.resolve_bootstrap",
-                                    lambda ref, nix="nix": path)
+        patch = unittest.mock.patch("nixsci.deploy.backend.EMBEDDED_BOOTSTRAP", Path(path))
         patch.start()
         self.addCleanup(patch.stop)
 

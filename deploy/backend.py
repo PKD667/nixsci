@@ -158,10 +158,21 @@ def _relative(path: str) -> str:
     return path
 
 
-#: The static Nix shipped to hosts that have none: built here from this flake reference, so the
-#: flake lock (not a hand-copied file and hash) pins it.
-DEFAULT_BOOTSTRAP = "nixpkgs#nixStatic"
+#: The static Nix that nixsci carries: the Nix-built package links it here (flake.nix, postInstall), from
+#: `packages.<system>.nix-rootless`, so flake.lock pins it. It is the default bootstrap of a rootless backend.
+EMBEDDED_BOOTSTRAP = Path(__file__).with_name("_bootstrap") / "nix"
 _BOOTSTRAPS: dict[str, str] = {}
+
+
+def embedded_bootstrap() -> Path:
+    """The embedded Nix. Absent in a source checkout: then raise, and build nothing."""
+    if not EMBEDDED_BOOTSTRAP.is_file():
+        raise ValueError(
+            f"no embedded Nix at {EMBEDDED_BOOTSTRAP}: nixsci runs from a source checkout, not from its Nix "
+            "package. Run the Nix-built nixsci (`nix run github:PKD667/nixsci`), or give the target `bootstrap` "
+            "as a flake reference to nixsci's rootless output, e.g. `github:PKD667/nixsci#nix-rootless`."
+        )
+    return EMBEDDED_BOOTSTRAP
 
 
 def resolve_bootstrap(ref: str, nix: str = "nix") -> str:
@@ -202,7 +213,9 @@ class Backend:
         if not store.startswith("/") or not run_root.startswith("/"):
             raise ValueError("store and run_root must be absolute target paths")
         if rootless and not bootstrap:
-            bootstrap = DEFAULT_BOOTSTRAP
+            bootstrap = str(embedded_bootstrap())
+            if bootstrap_sha256 is None:
+                bootstrap_sha256 = _hash_path(Path(bootstrap))
         if not rootless and store != "/nix/store":
             raise ValueError("existing-store targets must declare /nix/store")
         if rootless and any(path == "/nix" or path.startswith("/nix/") for path in (store, run_root)):

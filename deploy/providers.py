@@ -125,7 +125,7 @@ class Static:
         `workdir` (default /tmp/<user>-nix-deploy) is an absolute path on the hosts that holds the
         rootless store, the run directories and the shipped Nix; every listed host is used. The
         shipped Nix is the static, namespace-patched binary embedded in the Nix-built nixsci package;
-        an explicit bootstrap path is accepted only when its bytes match that pinned binary.
+        an explicit `bootstrap` (a path with `bootstrap_sha256`, or a flake reference) replaces it.
     """
 
     def release(self, state):

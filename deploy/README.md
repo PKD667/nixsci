@@ -193,8 +193,10 @@ binary embedded in the Nix-built `nixsci` package. It is the Nix project's own s
 fixed by `flake.lock`, independent of your nixpkgs), plus the namespace-root patch in
 `deploy/nix-namespace-root.patch`. cache.nixos.org holds everything but the patched `nix-cli`, so a clean store
 fetches about 200 MiB and compiles one derivation; the first build on a new machine takes minutes, not an hour.
-The controller hashes that binary before shipping it; any explicit bootstrap path must
-match the embedded binary byte for byte.
+The controller hashes that binary before shipping it. A target that names its own `bootstrap` (a path with
+`bootstrap_sha256`, or a flake reference built on the controller) ships that Nix instead; the hash must match.
+Without the embedded binary (a source checkout, not the Nix package) a rootless target without `bootstrap` is
+refused with a message saying so: nothing is built silently.
 
 **The ssh layer is configuration, not code.** Per target (or per provider default):
 `ssh_command` and `scp_command` (default `ssh` and `scp -q`; a word list, or one string split like a shell would, e.g. `"env OAR_JOB_ID=7 oarsh"`), `ssh_options` (extra
@@ -317,7 +319,7 @@ saw, and its `NIX_DEPLOY_ENTER`. The tree must be committed first.
 Verified end to end:
 
 - `local` provider and `native` backend, on a laptop and on a server.
-- The refactored design (no scheduler code, flake-reference bootstrap `nixpkgs#nixStatic`, `static`
+- The refactored design (no scheduler code, flake-reference bootstrap `nixpkgs#nixStatic`, since replaced by the embedded binary; `static`
   provider with a gateway `jump`) end to end on 2 hand-reserved nodes of a remote cluster: group
   launch, node-to-node ssh through `NIX_DEPLOY_RSH`, command in the peer's store view through
   `NIX_DEPLOY_ENTER`, job released afterwards.

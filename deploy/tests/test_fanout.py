@@ -208,16 +208,16 @@ class Wiring(unittest.TestCase):
     """`stage` set on a static provider reaches the backend the lab's span run builds."""
 
     def setUp(self):
-        # The provider's default bootstrap is a flake reference, built with the controller's nix when a backend
-        # is made. A unit test has no nix (the flake check runs it in a sandbox): give it a file instead.
+        # The provider's default bootstrap is the embedded Nix, which a source checkout lacks: give it a file.
         import os, stat, tempfile
+        from pathlib import Path
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = os.path.join(directory.name, "nix")
         with open(path, "wb") as f:
             f.write(b"#!/bin/sh\n")
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
-        patcher = patch("nixsci.deploy.backend.resolve_bootstrap", lambda ref, nix="nix": path)
+        patcher = patch("nixsci.deploy.backend.EMBEDDED_BOOTSTRAP", Path(path))
         patcher.start()
         self.addCleanup(patcher.stop)
 
