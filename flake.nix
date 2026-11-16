@@ -15,6 +15,19 @@
 
       rootlessBootstrap = pkgs: import ./deploy/nix-bootstrap.nix { inherit pkgs nix; };
 
+      # The R package every R pipeline runs with: reads a view, runs the pipeline function, writes its result.
+      nixsciR = pkgs: pkgs.rPackages.buildRPackage {
+        pname = "nixsci";
+        version = "0.1.0";
+        src = ./lab/r;
+        propagatedBuildInputs = with pkgs.rPackages; [ arrow jsonlite ];
+      };
+      # The pinned R that analyses run with: Rscript, the analysis packages, and `extra`, the R packages a project
+      # adds (lib.lab's `rPackages`). Pipelines and the offline export both run in this one environment.
+      rEnvWith = pkgs: extra: pkgs.rWrapper.override {
+        packages = with pkgs.rPackages; [ arrow dplyr ggplot2 jsonlite ] ++ [ (nixsciR pkgs) ] ++ extra;
+      };
+
       # The Python library ships the pinned Nix helper used by every compute target.
       library = pkgs: py: {
         nixsci = py.buildPythonPackage {
@@ -93,13 +106,14 @@
         inherit pkgs;
         python = self.packages.${pkgs.stdenv.hostPlatform.system}.python;
       };
-      lib.lab = { pkgs, project }:
+      # `rPackages`: R packages (derivations of `pkgs`) added to the environment every R pipeline runs in.
+      lib.lab = { pkgs, project, rPackages ? [ ] }:
         import ./lab/nix/lab.nix {
           inherit pkgs project;
           rootless = rootlessBootstrap pkgs;
           nixsci = self.packages.${pkgs.stdenv.hostPlatform.system}.nixsci;
           python = self.packages.${pkgs.stdenv.hostPlatform.system}.python;
-          rEnv = self.packages.${pkgs.stdenv.hostPlatform.system}.r-env;
+          rEnv = rEnvWith pkgs rPackages;
         };
 
       # Documents: `doc = nixsci.lib.doc { inherit pkgs; }; doc.document { ... }` (see doc/nix/doc.nix).
@@ -166,17 +180,9 @@
             in pkgs.python3.withPackages (_: [ rocrate ]);
           example-paper = (example { static = false; }).pdf;
           example-draft = (example { static = true; }).pdf;
-          # R package for analysis scripts: use("alias"), runs(), params(), out().
-          nixsci-r = pkgs.rPackages.buildRPackage {
-            pname = "nixsci";
-            version = "0.1.0";
-            src = ./lab/r;
-            propagatedBuildInputs = with pkgs.rPackages; [ arrow jsonlite ];
-          };
-          # The pinned R that analyses run with: Rscript plus the analysis packages.
-          r-env = pkgs.rWrapper.override {
-            packages = with pkgs.rPackages; [ arrow dplyr ggplot2 jsonlite nixsci-r ];
-          };
+          # The R package of pipelines (tables, run_pipeline, output), and the R they run in with nothing added.
+          nixsci-r = nixsciR pkgs;
+          r-env = rEnvWith pkgs [ ];
         } // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
           # The CUDA binary alone (the experiment wraps it): `nix build .#gpu-probe`.
           gpu-probe = (self.lib.gpuProbe (cudaPkgs "x86_64-linux")).probe;
@@ -217,7 +223,7 @@
             seeds = [ 0 1 ];
             sweep.epsilon = [ 0.1 0.3 ];
             resources = { provider = "local"; hosts = 2; };
-            data.loss.columns = { epoch = "int"; value = "float"; split = "str"; };
+            data.loss.columns = { epoch = "int"; value = "float"; split = "str"; epsilon = "float"; };
           };
           analyses.demo-curves = l.analysis {
             name = "demo-curves";
@@ -257,6 +263,7 @@
             "doc/tests/test_workspace_nix.py"
             "lab/tests/test_identity_nix.py"
             "lab/tests/test_nix_integration.py"
+            "lab/tests/test_r_pipeline.py"
             "lab/tests/test_rust.py"
           ];
           ignoreNeedsNix = pkgs.lib.concatMapStringsSep " " (f: "--ignore=${f}") needsNix;

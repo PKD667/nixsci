@@ -178,12 +178,19 @@ rec {
           runner = if language == "r" then "Rscript" else if language == "python" then "python"
             else throw "analysis ${n}/${pname}: language must be r or python";
           environment = if language == "r" then rEnv else python;
-        in pkgs.runCommand "${n}-${pname}" { nativeBuildInputs = [ environment ] ++ (p.packages or [ ]); } ''
-          export HOME=$TMPDIR NIXSCI_VIEW=${view} NIXSCI_OUT=$out
-          mkdir $out
-          cd $out
-          ${runner} ${p.script}
-        '';
+        in pkgs.runCommand "${n}-${pname}" { nativeBuildInputs = [ environment ] ++ (p.packages or [ ]); } (
+          # An R pipeline is a function of the data (lab/r): nixsci reads the view and writes the result, and the
+          # script is handed neither path. A Python pipeline still finds both in the environment.
+          if language == "r" then ''
+            export HOME=$TMPDIR
+            mkdir $out
+            Rscript --vanilla -e 'a <- commandArgs(TRUE); nixsci::run_pipeline(a[1], a[2], a[3])' ${p.script} ${view} $out
+          '' else ''
+            export HOME=$TMPDIR NIXSCI_VIEW=${view} NIXSCI_OUT=$out
+            mkdir $out
+            cd $out
+            ${runner} ${p.script}
+          '');
       claimFile = pkgs.writeText "${n}-claims.json" (builtins.toJSON { format = "2.0"; inherit claims; });
       claimReport = pkgs.runCommand "${n}-claims" { nativeBuildInputs = [ python ]; } ''
         mkdir $out
@@ -193,9 +200,21 @@ rec {
           --json $out/claims-report.json || { rc=$?; [ "$rc" = 1 ] || [ "$rc" = 3 ]; }
       '';
       built = lib.mapAttrs runPipeline pipelines;
-      # The pipelines' outputs and the claim report in one directory. Two files of one name would
-      # silently lose one of them (symlinkJoin keeps the first), so that is a build error.
-      parts = built // lib.optionalAttrs (claims != { }) { "the claim report" = claimReport; };
+      isR = p: (p.language or (if lib.hasSuffix ".py" (toString p.script) then "python" else "r")) == "r";
+      # The render stage of an R pipeline: the figures it kept (`figures/NAME.rds`, R objects) drawn to
+      # `figures/NAME.pdf`. A derivation of its own, so a figure is redrawn without running the pipeline again;
+      # a pipeline without figures renders nothing and its output is empty.
+      rendered = lib.mapAttrs (pname: result:
+        pkgs.runCommand "${n}-${pname}-figures" { nativeBuildInputs = [ rEnv ]; } ''
+          export HOME=$TMPDIR
+          mkdir $out
+          Rscript --vanilla -e 'a <- commandArgs(TRUE); nixsci::render_figures(a[1], a[2])' ${result} $out
+        '') (lib.filterAttrs (pname: _: isR pipelines.${pname}) built);
+      # The pipelines' outputs, their rendered figures and the claim report in one directory. Two files of one
+      # name would silently lose one of them (symlinkJoin keeps the first), so that is a build error.
+      parts = built
+        // lib.mapAttrs' (pname: drv: lib.nameValuePair "${pname} figures" drv) rendered
+        // lib.optionalAttrs (claims != { }) { "the claim report" = claimReport; };
       # An analysis that is not clean carries it in its name. That name is in the build graph and in the
       # context of any string made from the analysis, which is how doc tells a draft from a result when
       # the analysis reaches a document without its `unclean` attribute (doc/nix/provenance.nix).
@@ -216,6 +235,7 @@ rec {
         // {
           inherit view clean stale orphan missing untraced claimFile claimReport;
           pipelines = built;
+          inherit rendered;
           # What an export reads: the inputs of the pipelines, and the locked runs of each alias.
           pipelineSpecs = pipelines;
           runs = runs;

@@ -62,18 +62,16 @@ def test_sandbox_r_python_bindings_and_claim_report(tmp_path, monkeypatch):
     py = tmp_path / "pipeline.py"
     py.write_text('from nixsci.lab.analysis import use, values\n'
                   'rows=use("demo").table("loss").to_table().to_pylist()\n'
-                  'values({"mean":sum(x["value"] for x in rows)/len(rows)})\n')
+                  'values({"mean":sum(x["value"] for x in rows)/len(rows)}, name="py-values.json")\n')
     r = tmp_path / "pipeline.R"
-    r.write_text('library(nixsci);library(dplyr)\n'
-                 'x <- use("demo")$loss |> collect()\n'
-                 'values(list(mean=mean(x$value)),name="r-values.json")\n')
+    r.write_text('function(data) list(mean = mean(data$demo$loss$value))\n')
     expr = flake() + f'l=f.lib.lab {{pkgs=p;project={project};}}; in l.analysis {{'
     expr += (f'name="bindings-smoke";use.demo=l.experiment {{name="demo";}};draft=true;'
              f'pipelines.py.script={py};pipelines.r.script={r};'
              'claims.mean={kind="above";of={use="demo";dataset="loss";column="value";};than=1.0;};confidence=0.99;}')
     result = Path(cmd("nix", "build", "--impure", "--no-link", "--print-out-paths", "--expr", expr))
+    assert json.loads((result / "py-values.json").read_text()) == {"mean": 2.0}
     assert json.loads((result / "values.json").read_text()) == {"mean": 2.0}
-    assert json.loads((result / "r-values.json").read_text()) == {"mean": 2.0}
     claim = json.loads((result / "claims-report.json").read_text())["claims"]["mean"]["original"]
     assert claim["verdict"] == "supported" and claim["level"] == 0.99
 
@@ -90,3 +88,37 @@ def test_two_pipelines_writing_one_file_fail_the_build_naming_it(tmp_path, monke
     done = subprocess.run(["nix", "build", "--impure", "--no-link", "--expr", expr], text=True, capture_output=True)
     assert done.returncode != 0
     assert "values.json is written by two pipelines (second: b)" in done.stderr
+
+
+def test_a_project_adds_r_packages_to_the_environment_its_pipelines_run_in(tmp_path, monkeypatch):
+    """lib.lab's `rPackages`: a package of the project is on the library path of an R pipeline, as nixsci's own is."""
+    project, entries = recorded(tmp_path, monkeypatch)
+    pkg = tmp_path / "hello"
+    (pkg / "R").mkdir(parents=True)
+    (pkg / "DESCRIPTION").write_text("Package: hello\nVersion: 0.1.0\nTitle: x\nDescription: x.\nLicense: MIT\n")
+    (pkg / "NAMESPACE").write_text("export(twice)\n")
+    (pkg / "R" / "hello.R").write_text("twice <- function(x) 2 * x\n")
+    script = tmp_path / "pipeline.R"
+    script.write_text("library(hello)\nfunction(data) list(twice = twice(mean(data$demo$loss$value)))\n")
+    expr = flake() + ('hello=p.rPackages.buildRPackage {pname="hello";version="0.1.0";src=' + str(pkg) + ';}; '
+                      f'l=f.lib.lab {{pkgs=p;project={project};rPackages=[hello];}}; in l.analysis {{'
+                      'name="r-packages";use.demo=l.experiment {name="demo";};draft=true;'
+                      f'pipelines.summary.script={script};}}')
+    result = Path(cmd("nix", "build", "--impure", "--no-link", "--print-out-paths", "--expr", expr))
+    assert json.loads((result / "values.json").read_text()) == {"twice": 4.0}
+
+
+def test_an_analysis_keeps_a_figure_as_an_r_object_and_renders_it_to_a_pdf(tmp_path, monkeypatch):
+    """The two stages: the pipeline keeps `figures/xs.rds` and values.json; the render stage adds `figures/xs.pdf`."""
+    project, entries = recorded(tmp_path, monkeypatch)
+    script = tmp_path / "pipeline.R"
+    script.write_text('library(ggplot2)\n'
+                      'function(data) nixsci::output(list(n = nrow(data$demo$loss)),\n'
+                      '  figures = list(xs = ggplot(data$demo$loss, aes(epoch, value)) + geom_point()))\n')
+    expr = flake() + (f'l=f.lib.lab {{pkgs=p;project={project};}}; in l.analysis {{'
+                      'name="figure";use.demo=l.experiment {name="demo";};draft=true;'
+                      f'pipelines.summary.script={script};}}')
+    result = Path(cmd("nix", "build", "--impure", "--no-link", "--print-out-paths", "--expr", expr))
+    assert json.loads((result / "values.json").read_text()) == {"n": 3}
+    assert (result / "figures" / "xs.rds").is_file()
+    assert (result / "figures" / "xs.pdf").read_bytes().startswith(b"%PDF-")

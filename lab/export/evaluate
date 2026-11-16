@@ -78,10 +78,18 @@ for script in "$here"/evaluation/pipelines/*; do
   mkdir -p "$out"
   echo "pipeline $base: $runner $script"
   (
-    export NIX_LAB_VIEW="$here/reproduction/view" NIX_LAB_OUT="$out"
-    export NIXSCI_VIEW="$here/reproduction/view" NIXSCI_OUT="$out"
-    cd "$out" && "$nix" --extra-experimental-features nix-command --store "$store" \
-      shell --offline "$env_path" --command "$runner" "$script" < /dev/null
+    if [ "$ext" = R ]; then
+      # A pipeline is a function of the data: nixsci's entry reads the view and writes the result.
+      "$nix" --extra-experimental-features nix-command --store "$store" \
+        shell --offline "$env_path" --command "$runner" --vanilla \
+        -e 'a <- commandArgs(TRUE); nixsci::run_pipeline(a[1], a[2], a[3]); nixsci::render_figures(a[3], a[3])' \
+        "$script" "$here/reproduction/view" "$out" < /dev/null
+    else
+      export NIX_LAB_VIEW="$here/reproduction/view" NIX_LAB_OUT="$out"
+      export NIXSCI_VIEW="$here/reproduction/view" NIXSCI_OUT="$out"
+      cd "$out" && "$nix" --extra-experimental-features nix-command --store "$store" \
+        shell --offline "$env_path" --command "$runner" "$script" < /dev/null
+    fi
   ) || { echo "FAIL: pipeline $base failed (its error is above). Fix the script's error, then run ./evaluate again. The analysis itself is not yours to change; tell the author."; status=1; }
 done
 

@@ -149,23 +149,36 @@ lab.${system}.analyses.demo-curves = lab.analysis {
 packages.${system}.demo-curves = self.lab.${system}.analyses.demo-curves;
 ```
 
-`nix build .#demo-curves` compacts each locked run to typed Parquet (`<dataset>/<run id>.parquet` with the declared columns plus `run`, `seed` and `time`), links exactly those files into a view, and runs each script with `Rscript` or `python` in the sandbox with `NIX_LAB_VIEW` (the view) and `NIX_LAB_OUT` (the pipeline's output directory, which becomes the result). The sandbox has no network and no other runs: a script cannot read what it did not `use`, and it cannot fetch anything. Constitute outside data into a dataset first, then use it by hash.
+`nix build .#demo-curves` compacts each locked run to typed Parquet (`<dataset>/<run id>.parquet` with the declared columns plus `run`, `seed` and `time`), links exactly those files into a view, and runs each pipeline in the sandbox. The sandbox has no network and no other runs: a pipeline cannot read what it did not `use`, and it cannot fetch anything. Constitute outside data into a dataset first, then use it by hash.
 
 An analysis is **clean** when every locked run it uses measured the experiment's current closure and a job of its current spec (its parameters, seed, schema, keys and span), every job has `replicates` such runs, and no run was recorded by hand. Evaluation checks identity fields copied to v2 locks; compaction checks those facts against the
 hashed manifest. Legacy locks fetch the manifest at evaluation time. A stale, orphan, missing or untraced run fails evaluation and names itself; `draft = true` builds anyway, with a warning. The result carries `clean` and the four lists, which is what a publication build refuses on.
 
 The view also records each experiment's derivation (`<alias>/code.json`) as a dependency: the `.drv`, not its output, so the code that produced the runs is in the analysis's derivation graph and nothing is rebuilt.
 
-The `nixsci` R package reads the view and has no function that reads anything else:
+### R pipelines
+
+An R pipeline is a pure function of its data. The script is an R file whose last expression is `function(data)`; it reads nothing and writes nothing:
 
 ```r
-library(dplyr); library(nixsci)
-demo <- use("demo")             # an alias declared under `use`; any other name is an error
-loss <- demo$loss |> collect()  # lazy Arrow dataset over the locked runs only
-runs(demo)                      # one row per locked run; `params` is a list column
-params(demo)                    # run plus one column per parameter
-write.csv(summary, out("final.csv"))
+library(dplyr)
+
+function(data) {                      # data$<alias>$<dataset> is a data frame, one alias per `use`
+  final <- data$demo$loss |>
+    group_by(run) |> slice_max(epoch, n = 1) |> ungroup() |>
+    select(run, seed, epsilon, final_loss = value)
+  list(runs = nrow(final), final = final)     # written to values.json
+}
 ```
+
+- `data` holds the datasets of the locked runs and nothing else: not `runs.json`, not the run parameters. A value the analysis needs is a column of a dataset; the experiment records it. Rows come in one canonical order (by run id), so the same runs give the same frame.
+- The value is JSON: lists are objects or arrays, data frames are arrays of records, `NA`, `NaN` and `Inf` are `null`. A vector of length 1 is a scalar, not a one-element array, so its shape follows the data: wrap it in `I()` where the value must stay an array.
+- A pipeline that has figures returns `nixsci::output(values, figures = list(name = plot))`, where a plot is a ggplot, or `nixsci::figure(plot, width, height)` for a size in mm (the default is 120 x 90). The function draws nothing and writes nothing. A figure is an R object: it carries the environment it was built in, so build it in a function whose frame holds only what it plots.
+- Two stages make the result. The pipeline's derivation holds `values.json` and `figures/name.rds`. A second derivation per R pipeline, the render stage (`nixsci::render_figures`), draws each figure to `figures/name.pdf`; it reads only the first stage's result, so a figure is redrawn without running the pipeline again. Both are in the analysis's output. A document includes the PDF with `doc.output analysis "figures/name.pdf"`; a figure named alike in two pipelines is a build error that names it.
+- Only a ggplot can be drawn; another class is an error that names the figure. R stamps the clock into a PDF, and nothing else in it depends on the clock, so the render stage sets those stamps to 1970-01-01 and one figure is one file, byte for byte (tested, on R 4.6.1 and ggplot2 4.0.3).
+- nixsci runs the function with `nixsci::run_pipeline(script, view, out)` under the C collation and UTC, and hands the script no path and no environment variable. To test a pipeline without nixsci: `f <- source("analysis.R")$value; f(data)`.
+- `nixsci::tables(view, alias)` and `nixsci::datasets(view, alias)` read a view outside a build.
+- A project adds R packages to the environment with `nixsci.lib.lab { inherit pkgs project; rPackages = [ ... ]; }`; the pipelines and the offline export both run in it.
 
 ## Inputs: datasets and models
 
@@ -228,9 +241,8 @@ An experiment written with `nixsci.lab` (Python), the R package or the Rust crat
 
 ## Claims and Python analyses
 
-A pipeline ending in `.py` runs with Python; other scripts default to R. Set `language = "r"`
+A pipeline ending in `.py` runs with Python (this one is not yet a pure function: it finds the view and the output directory through `NIXSCI_VIEW` and `NIXSCI_OUT`); other scripts are R pipelines. Set `language = "r"`
 or `language = "python"` explicitly when needed, and `packages = [ ... ];` for extra Nix packages.
-A pipeline never reads or sets an environment variable: `use`, `out` and `values` find the view and the output directory the build gives it.
 
 ```python
 from nixsci.lab.analysis import use, out, values
@@ -240,7 +252,7 @@ rows = demo.table("loss").to_table().to_pylist()
 values({"last": rows[-1]["value"]})  # values.json
 ```
 
-R has `use`, `runs`, `params`, `out`, and `values` for the same files. Analyses can declare `claims`
+Analyses can declare `claims`
 and `confidence` beside `pipelines`. `nixsci.stats` evaluates these on the view; see
 [stats](../stats/README.md) for the declaration and its assumptions. Claims do not compare machine
 names or require identical hardware. The old row-tolerance `verify` remains available; it is not a
