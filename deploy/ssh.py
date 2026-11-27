@@ -230,6 +230,15 @@ class SSH(Backend):
     def _stage_inputs(
         self, workdir: str, records: list[tuple[str, Any, str]], existing: bool = False
     ) -> tuple[dict[str, str], list[dict[str, str]]]:
+        if not existing:
+            # A new job's workdir must not exist (as on the native backend): reusing one would append this job's
+            # records to another's and mix their files.
+            wd = shlex.quote(self._workdir_path(workdir))
+            made = self._remote(f"mkdir -m 700 -p $(dirname {wd}) && mkdir -m 700 {wd}", check=False)
+            if made.returncode:
+                if self._remote(f"test -e {wd}", check=False).returncode == 0:
+                    raise FileExistsError(f"workdir already exists on {self.host}: {workdir}")
+                raise RuntimeError(f"cannot create the workdir {workdir} on {self.host}: {made.stderr.decode(errors='replace')[-500:]}")
         self._remote(f"mkdir -m 700 -p {shlex.quote(self._workdir_path(workdir, 'inputs'))}")
         env, manifest = {}, []
         for name, source, digest in records:

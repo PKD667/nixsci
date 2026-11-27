@@ -84,3 +84,22 @@ class Launch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Tail(unittest.TestCase):
+    def test_read_tail_follows_an_append_only_job_file_and_refuses_escapes(self):
+        import tempfile
+        from pathlib import Path
+        from nixsci.deploy.native import Native
+
+        with tempfile.TemporaryDirectory() as root:
+            be = Native(system="x86_64-linux", run_root=root)
+            handle = {"workdir": f"{root}/job"}
+            self.assertEqual(be.read_tail(handle, "lab/records.jsonl", 0), b"", "absent: empty, not an error")
+            Path(root, "job", "lab").mkdir(parents=True)
+            Path(root, "job", "lab", "records.jsonl").write_bytes(b"one\ntwo\n")
+            self.assertEqual(be.read_tail(handle, "lab/records.jsonl", 4), b"two\n")
+            with self.assertRaises(ValueError):
+                be.read_tail(handle, "../escape", 0)
+            with self.assertRaises(ValueError):
+                be.read_tail(handle, "lab/records.jsonl", -1)

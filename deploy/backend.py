@@ -325,8 +325,12 @@ class Backend:
     def _write_json(self, workdir, name, value):
         raise NotImplementedError
 
-    def read_events(self, handle, offset):
-        return self._read_bytes(handle, "events.jsonl", offset, True)
+    def read_tail(self, handle, relpath, offset=0):
+        """A job file's bytes from `offset` on; b"" while it does not exist. For following an
+        append-only log (a run's records) without reading it whole on every poll."""
+        if not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be non-negative")
+        return self._read_bytes(handle, _relative(relpath), offset, True) or b""
 
     def read_file(self, handle, relpath):
         data = self._read_bytes(handle, _relative(relpath), None, True)

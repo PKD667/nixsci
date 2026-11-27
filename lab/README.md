@@ -69,6 +69,24 @@ lab.record("lossy", {...})                                       # ValueError: n
 
 Add `key = [ "epoch" "split" ];` to a dataset and each key may appear once per run: a second row with the same key is refused at record time, and compaction re-checks the whole run. Key columns must be declared and not nullable. Types are `int`, `float`, `str`, `bool`. A row carries exactly the declared columns (`run`, `seed` and `time` are reserved: nixsci.lab adds them). The schema travels to the run in `NIX_LAB_SCHEMA` (keys in `NIX_LAB_KEYS`) and is copied into the run's `manifest.json`.
 
+## Launching from your own program
+
+`nix run .#<experiment>` waits for every job. A launcher that does more (follows a run live, keeps its own state,
+as `usinix.train` does) uses the same steps:
+
+```python
+from nixsci.lab import runner
+source, snap = runner.snapshot(flake)                     # fix the flake once
+spec = runner.build_spec(snap, "demo", system)            # lab.<system>.experiments.demo.specFile
+closure = runner.build_closure(snap, source, "demo", system)
+job = runner.start(spec, spec.jobs()[0], ident, 1, closure, backend, env={...}, inputs={"token": b"..."})
+rows, offset = runner.records(backend, job["handle"], offset)   # while it runs; line n is always the same record
+manifest = runner.collect(spec, job, backend, runs_dir, project=project_dir, remove=False)
+```
+
+`start` returns a JSON-able value, so a launcher can persist it and collect after a restart. `inputs` are private
+files staged beside the job (never in its environment); `remove=False` keeps the job's workdir on the host.
+
 ## Recording a run by hand
 
 A script that the executor does not launch (a measurement you start yourself, a long service) records through `lab.Run`. Point it at the spec file Nix wrote: `nix build .#lab.<system>.experiments.demo.specFile`. It creates `<root>/<app>/<name>/`, applies the declared datasets and keys, and writes `manifest.json` when the block ends (`ok`, or `failed` if it raised):
