@@ -96,8 +96,14 @@ def launch(
     if getattr(backends[0], "stage_mode", "direct") == "fanout":
         stage_all(backends, hosts, closure, rsh)
     else:
+        from . import progress
+
+        def stage(pair):
+            with progress.step(f"stage {pair[0]}"):
+                pair[1].stage(closure)
+
         with ThreadPoolExecutor(max_workers=len(backends)) as pool:
-            list(pool.map(lambda b: b.stage(closure), backends))
+            list(pool.map(stage, zip(hosts, backends)))
     hostfile = f"{backends[0].run_root}/{run_id}/inputs/hostfile"
     agent = put_agents(backends, closure, run_id, rsh)
     preflight(backends, hosts, agent)

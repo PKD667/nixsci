@@ -8,6 +8,7 @@ nixsci deploy (--lease NAME | --config FILE --target T) shell <flake> <experimen
 """
 
 import argparse
+import atexit
 import contextlib
 import io
 import json
@@ -16,7 +17,7 @@ import time
 import warnings
 from pathlib import Path
 
-from . import factory, group, leases, store
+from . import factory, group, leases, progress, store
 from .handles import read, write
 from .resolver import resolve
 
@@ -25,7 +26,8 @@ def _lease_command(args) -> int:
     if args.action == "acquire":
         resources = {"hosts": args.hosts, "walltime": args.walltime}
         opts = dict(item.split("=", 1) for item in args.opt)
-        lease = leases.acquire(args.name, args.provider, resources, opts)
+        with progress.step(f"lease {args.name}: {args.provider} x{args.hosts}"):
+            lease = leases.acquire(args.name, args.provider, resources, opts)
         print(
             json.dumps(
                 {
@@ -102,13 +104,22 @@ def main(argv=None):
         return 1
 
 
+def _verbose_parent() -> argparse.ArgumentParser:
+    # SUPPRESS: a -v given before the subcommand is not reset by the subcommand's own default.
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS,
+                   help="show each phase as it runs (on stderr; stdout is unchanged)")
+    return p
+
+
 def _main(argv=None):
-    parser = argparse.ArgumentParser(prog="nixsci deploy")
+    parser = argparse.ArgumentParser(prog="nixsci deploy", parents=[_verbose_parent()])
     parser.add_argument("--config")
     parser.add_argument("--target")
     parser.add_argument("--lease")
     commands = parser.add_subparsers(dest="command", required=True)
-    lease = commands.add_parser("lease")
+    verbose = [_verbose_parent()]
+    lease = commands.add_parser("lease", parents=verbose)
     lease.add_argument("action", choices=["acquire", "ls", "show", "release"])
     lease.add_argument("provider", nargs="?")
     lease.add_argument("name", nargs="?")
@@ -126,7 +137,7 @@ def _main(argv=None):
     when = providers_cmd.add_mutually_exclusive_group()
     when.add_argument("--expires", type=float, default=None, help="absolute expiry, epoch seconds")
     when.add_argument("--minutes", type=float, default=None, help="expiry this many minutes from now")
-    run = commands.add_parser("run")
+    run = commands.add_parser("run", parents=verbose)
     run.add_argument("flake")
     run.add_argument("deployment")
     run.add_argument("run_id")
@@ -135,7 +146,7 @@ def _main(argv=None):
     run.add_argument("--env", action="append", default=[])
     run.add_argument("--input", action="append", default=[])
     run.add_argument("--handle", required=True)
-    shell = commands.add_parser("shell", help="an interactive shell in a run's environment")
+    shell = commands.add_parser("shell", help="an interactive shell in a run's environment", parents=verbose)
     shell.add_argument("flake")
     shell.add_argument("experiment")
     shell.add_argument("--program", default="run")
@@ -145,8 +156,8 @@ def _main(argv=None):
     shell.add_argument("--show", action="store_true", help="print the environment, start nothing")
     shell.add_argument("--keep", action="store_true", help="leave the workdir behind")
     for name in ("status", "stop"):
-        commands.add_parser(name).add_argument("handle")
-    fetch = commands.add_parser("fetch")
+        commands.add_parser(name, parents=verbose).add_argument("handle")
+    fetch = commands.add_parser("fetch", parents=verbose)
     fetch.add_argument("handle")
     fetch.add_argument("path")
     fetch.add_argument("destination")
@@ -162,6 +173,9 @@ def _main(argv=None):
     if args is None or args.command != "shell":
         args, cut = parser.parse_args(raw), len(raw)
     args.cmd = raw[cut + 1 :]
+    if getattr(args, "verbose", False):
+        progress.enable()
+        atexit.register(progress.disable)
 
     if args.command == "lease":
         if args.action == "acquire" and not (args.provider and args.name):
@@ -192,7 +206,8 @@ def _main(argv=None):
 
         return shell_main(args, names, configs, backends, expires)
     if args.command == "run":
-        closure = resolve(args.flake, args.deployment, configs[names[0]]["system"])
+        with progress.step(f"resolve {args.flake}#{args.deployment}"):
+            closure = resolve(args.flake, args.deployment, configs[names[0]]["system"])
         walltime = closure.metadata.get("walltime")
         if expires and walltime is not None and walltime * 60 > expires - time.time():
             raise SystemExit("deployment walltime exceeds the lease's remaining time")
@@ -213,8 +228,10 @@ def _main(argv=None):
         if len(backends) > 1:
             handle = group.launch(backends, hosts, closure, **kwargs)
         else:
-            transport.stage(closure)
-            handle = transport.launch(closure, **kwargs)
+            with progress.step(f"stage {hosts[0]}"):
+                transport.stage(closure)
+            with progress.step(f"launch {args.run_id or 'run'} on {hosts[0]}"):
+                handle = transport.launch(closure, **kwargs)
         write(args.handle, {"target": names[0], **handle})
         print(json.dumps(handle, sort_keys=True))
         return 0
