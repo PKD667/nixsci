@@ -271,7 +271,7 @@ handle = group.launch(backends, lease.hosts, closure, run_id="s1", argv=("a", "b
 b = backends[0]
 b.alive(handle)                         # bool
 b.read_file(handle, "process.log")      # text or None
-b.read_events(handle, offset)           # bytes of events.jsonl from offset
+b.read_tail(handle, "lab/records.jsonl", offset)   # bytes of a job file from offset (follow a log)
 b.exists(handle, "relative/path"); b.fetch(handle, "relative/path", dest)
 b.put(handle, "name", path_or_bytes)    # hash-verified file into the running job's workdir
 port, close = b.tunnel(handle, REMOTE_PORT, host=NODE)   # local TCP forward; host defaults to the backend host

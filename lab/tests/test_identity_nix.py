@@ -26,7 +26,7 @@ def nix(expression):
 
 def preamble():
     return (f'let f = builtins.getFlake {json.dumps(str(REPO))}; p = f.inputs.nixpkgs.legacyPackages.${{builtins.currentSystem}}; '
-            f'lab = locked: import {REPO}/lab/nix/lab.nix {{ pkgs = p; project = /nonexistent; nixsci = null; python = null; rEnv = null; lockedOverride = locked; }}; ')
+            f'lab = locked: import {REPO}/lab/nix/lab.nix {{ pkgs = p; project = /nonexistent; nixsci = null; python = null; rEnv = null; rootless = null; lockedOverride = locked; }}; ')
 
 
 def experiment(args, closure=CLOSURE):

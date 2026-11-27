@@ -35,7 +35,7 @@ Native and SSH use one lifecycle:
 backend.stage(closure)
 handle = backend.launch(closure, run_id="...", argv=(), env=None,
                         inputs=None, program="run")
-backend.read_events(handle, offset)
+backend.read_tail(handle, relpath, offset)
 backend.alive(handle)
 backend.stop(handle)
 backend.fetch(handle, path, destination)
